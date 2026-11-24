@@ -16,6 +16,8 @@ pub enum ThemeMode {
     Light,
     /// Calm blue-black workspace with a warm copper accent.
     MidnightGraphite,
+    /// Warm natural charcoal workspace with sunlit honey-amber accent and sage status.
+    WarmEspresso,
     /// Warm light paper surfaces for daylight work.
     WarmPaper,
 }
@@ -114,6 +116,38 @@ impl ThemePalette {
         }
     }
 
+    /// Warm Espresso: natural warm charcoal surfaces (#141211 -> #332E2A), warm alabaster
+    /// text (#F6F1E9), sunlit honey-amber accent (#F0A868), and fresh sage-jade status.
+    pub const fn warm_espresso() -> Self {
+        Self {
+            canvas: Color::rgb(0x14, 0x12, 0x11),
+            surface: Color::rgb(0x1D, 0x1A, 0x18),
+            elevated: Color::rgb(0x27, 0x23, 0x20),
+            elevated_high: Color::rgb(0x33, 0x2E, 0x2A),
+            border: Color::rgb(0x3D, 0x36, 0x31),
+            text: Color::rgb(0xF6, 0xF1, 0xE9),
+            text_muted: Color::rgb(0xB0, 0xA6, 0x9B),
+            accent: Color::rgb(0xF0, 0xA8, 0x68),
+            accent_hover: Color::rgb(0xF7, 0xBE, 0x86),
+            danger: Color::rgb(0xE8, 0x71, 0x67),
+            success: Color::rgb(0x46, 0xC9, 0x94),
+            warning: Color::rgb(0xEB, 0xB8, 0x5C),
+        }
+    }
+
+    /// Strictly neutral matte viewport backing `(top, bottom)` for colour-critical video,
+    /// painting, and 3D stages so warm or cool UI chrome never skews footage perception.
+    pub fn neutral_stage(&self) -> (Color, Color) {
+        let is_light =
+            u32::from(self.canvas.r) + u32::from(self.canvas.g) + u32::from(self.canvas.b)
+                > 3 * 128;
+        if is_light {
+            (self.surface, self.canvas)
+        } else {
+            (Color::rgb(0x19, 0x19, 0x1A), Color::rgb(0x11, 0x11, 0x12))
+        }
+    }
+
     /// Warm Paper: soft sand surfaces (no glaring white), ink text and a deeper copper
     /// accent that stays legible.
     pub const fn warm_paper() -> Self {
@@ -183,6 +217,7 @@ impl StudioTheme {
             ThemeMode::StudioGraphite => ThemePalette::studio_graphite(),
             ThemeMode::Light => ThemePalette::light(),
             ThemeMode::MidnightGraphite => ThemePalette::midnight_graphite(),
+            ThemeMode::WarmEspresso => ThemePalette::warm_espresso(),
             ThemeMode::WarmPaper => ThemePalette::warm_paper(),
         };
         Self { mode, palette }
@@ -262,6 +297,7 @@ mod tests {
             ThemeMode::StudioGraphite,
             ThemeMode::Light,
             ThemeMode::MidnightGraphite,
+            ThemeMode::WarmEspresso,
             ThemeMode::WarmPaper,
         ] {
             let t = StudioTheme::new(mode);
@@ -282,6 +318,7 @@ mod tests {
             ThemeMode::StudioGraphite,
             ThemeMode::Light,
             ThemeMode::MidnightGraphite,
+            ThemeMode::WarmEspresso,
             ThemeMode::WarmPaper,
         ] {
             let p = StudioTheme::new(mode).palette;
@@ -316,15 +353,23 @@ mod tests {
             ThemePalette::dark(),
             ThemePalette::studio_graphite(),
             ThemePalette::midnight_graphite(),
+            ThemePalette::warm_espresso(),
         ] {
             assert_ne!(p.surface_at_elevation(0), p.surface_at_elevation(1));
             assert_ne!(p.surface_at_elevation(1), p.surface_at_elevation(2));
         }
+        let (top, bot) = ThemePalette::warm_espresso().neutral_stage();
+        assert_eq!(top.r, top.g);
+        assert_eq!(bot.r, bot.g);
     }
 
     #[test]
     fn workspace_themes_keep_muted_text_and_status_legible() {
-        for mode in [ThemeMode::MidnightGraphite, ThemeMode::WarmPaper] {
+        for mode in [
+            ThemeMode::MidnightGraphite,
+            ThemeMode::WarmEspresso,
+            ThemeMode::WarmPaper,
+        ] {
             let t = StudioTheme::new(mode);
             let p = t.palette;
             let x = t.extended();

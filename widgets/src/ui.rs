@@ -741,6 +741,76 @@ impl<'a> KolponaUi<'a> {
         self.advance(width, 22.0);
     }
 
+    /// Compact uppercase status chip (`READY`, `OFFLINE`, `CHECK`) with tinted fill and border.
+    pub fn status_chip(&mut self, text: &str, color: ui_core::Color) {
+        let width = ui_render::measure_text(text, 10.0, true) + 14.0;
+        let rect = Rect::from_min_size(self.cursor, Vec2::new(width, 18.0));
+        self.cmd_buf.push(DrawCommand::Rect {
+            rect,
+            fill: color.with_alpha(32),
+            radius: CornerRadius::same(4.0),
+            stroke: Stroke::new(1.0, color.with_alpha(120)),
+        });
+        self.cmd_buf.push(DrawCommand::Text {
+            text: text.to_string(),
+            pos: Vec2::new(rect.min.x + 7.0, rect.min.y + 3.0),
+            size: 10.0,
+            color,
+            strong: true,
+        });
+        self.advance(width, 18.0);
+    }
+
+    /// Compact selectable option pill (e.g. resolution, FPS, toolbar action, stepper).
+    pub fn pill_button(&mut self, text: &str, active: bool) -> Response {
+        let width = (ui_render::measure_text(text, 11.5, active) + 18.0).max(34.0);
+        let height = 22.0;
+        let rect = Rect::from_min_size(self.cursor, Vec2::new(width, height));
+        let hovered = rect.contains(self.pointer.position);
+        let clicked = self.is_clicked_in_rect(rect);
+        let fill = if active {
+            self.palette.accent.with_alpha(38)
+        } else if hovered {
+            self.palette.elevated_high
+        } else {
+            self.palette.elevated
+        };
+        let border = if active {
+            self.palette.accent
+        } else if hovered {
+            self.palette.border.lerp(self.palette.text_muted, 0.35)
+        } else {
+            self.palette.border
+        };
+        self.cmd_buf.push(DrawCommand::Rect {
+            rect,
+            fill,
+            radius: CornerRadius::same(5.0),
+            stroke: Stroke::new(1.0, border),
+        });
+        self.cmd_buf.push(DrawCommand::Text {
+            text: text.to_string(),
+            pos: Vec2::new(rect.min.x + 9.0, rect.min.y + 4.0),
+            size: 11.5,
+            color: if active {
+                self.palette.accent
+            } else if hovered {
+                self.palette.text
+            } else {
+                self.palette.text_muted.lerp(self.palette.text, 0.55)
+            },
+            strong: active,
+        });
+        self.advance(width, height);
+        Response {
+            clicked,
+            hovered,
+            changed: clicked,
+            dragging: false,
+            activated: clicked,
+        }
+    }
+
     /// Declarative horizontal row layout of given height.
     pub fn horizontal<F, R>(&mut self, height: f32, f: F) -> R
     where

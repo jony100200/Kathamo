@@ -279,11 +279,14 @@ impl DockTreeView {
             let rects = dock_tab_rects(leaf.header_rect, &leaf.tabs);
             for (t_idx, (tab, tab_rect)) in leaf.tabs.iter().zip(rects).enumerate() {
                 let is_active = t_idx == leaf.active_tab;
+                let tab_hovered = tab_rect.contains(ptr.position);
 
                 buf.push(DrawCommand::Rect {
                     rect: tab_rect,
                     fill: if is_active {
                         palette.surface
+                    } else if tab_hovered {
+                        palette.surface.with_alpha(150)
                     } else {
                         palette.elevated.with_alpha(120)
                     },
@@ -294,6 +297,17 @@ impl DockTreeView {
                         Stroke::NONE
                     },
                 });
+                if is_active {
+                    buf.push(DrawCommand::Rect {
+                        rect: Rect::from_min_size(
+                            Vec2::new(tab_rect.min.x + 2.0, tab_rect.min.y),
+                            Vec2::new((tab_rect.width() - 4.0).max(2.0), 2.0),
+                        ),
+                        fill: palette.accent,
+                        radius: CornerRadius::same(1.0),
+                        stroke: Stroke::NONE,
+                    });
+                }
 
                 let close = if tab.is_closable { TAB_CLOSE } else { 0.0 };
                 let title_room = (tab_rect.width() - 14.0 - close).max(8.0);
@@ -301,7 +315,7 @@ impl DockTreeView {
                     text: ui_render::fit_text(&tab.title, TAB_TEXT, is_active, title_room),
                     pos: Vec2::new(tab_rect.min.x + 8.0, tab_rect.min.y + 5.0),
                     size: TAB_TEXT,
-                    color: if is_active {
+                    color: if is_active || tab_hovered {
                         palette.text
                     } else {
                         palette.text_muted
@@ -309,13 +323,19 @@ impl DockTreeView {
                     strong: is_active,
                 });
 
-                // Tab close button
+                // Tab close button (quieter on inactive tabs to reduce visual clutter)
                 if tab.is_closable {
                     buf.push(DrawCommand::Text {
                         text: "×".into(),
                         pos: Vec2::new(tab_rect.max.x - 14.0, tab_rect.min.y + 4.0),
                         size: 13.0,
-                        color: palette.text_muted,
+                        color: if tab_hovered {
+                            palette.text
+                        } else if is_active {
+                            palette.text_muted
+                        } else {
+                            palette.text_muted.with_alpha(125)
+                        },
                         strong: false,
                     });
                 }

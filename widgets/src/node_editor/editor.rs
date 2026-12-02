@@ -1,12 +1,9 @@
-use super::geometry::{
-    align_nodes, input_pin_world_pos, output_pin_world_pos, screen_to_world, toolbar_rects,
-    world_to_screen,
-};
+use super::geometry::{align_nodes, input_pin_world_pos, output_pin_world_pos, toolbar_rects};
 use super::minimap::render_minimap;
 use super::presets::create_default_graph;
 use super::render::{
-    render_connections_with, render_grid, render_groups, render_hud, render_marquee,
-    render_nodes_with, render_pending_wire_with, render_search_overlay, render_toolbar,
+    render_connections_indexed, render_grid, render_groups, render_hud, render_marquee,
+    render_nodes_iter, render_pending_wire_with, render_search_overlay, render_toolbar,
 };
 use super::search_menu::SearchMenuState;
 use super::types::PresetNode;
@@ -14,7 +11,7 @@ use super::types::{
     DraggingNode, GraphNode, NodeAlignment, NodeConnection, NodeGroup, NodePin, PendingWire,
     PinColors, ToolbarAction,
 };
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::viewport::ViewportTransform;
 use ui_core::{CornerRadius, Rect, Stroke, Vec2};
 use ui_platform::{Key, PointerButton};
 use ui_render::CommandBuffer;
@@ -41,6 +38,8 @@ pub struct NodeEditor {
     /// Wire and pin colours per socket type, set by the app with
     /// [`NodeEditor::set_pin_color`]. Unlisted types use the built-in themed colour.
     pub pin_colors: PinColors,
+    #[doc(hidden)]
+    pub index_cache: super::index::NodeIndexCache,
 }
 
 impl Default for NodeEditor {
@@ -62,6 +61,7 @@ impl Default for NodeEditor {
             show_minimap: true,
             show_toolbar: true,
             pin_colors: PinColors::new(),
+            index_cache: Default::default(),
         }
     }
 }
@@ -111,24 +111,30 @@ impl NodeEditor {
         self.search_state.filter_presets()
     }
 
+    pub fn transform(&self, viewport_origin: Vec2) -> ViewportTransform {
+        ViewportTransform::new(viewport_origin, self.pan, self.zoom)
+    }
+
     pub fn world_to_screen(&self, world: Vec2, viewport_origin: Vec2) -> Vec2 {
-        world_to_screen(world, self.pan, self.zoom, viewport_origin)
+        self.transform(viewport_origin).world_to_screen(world)
     }
 
     pub fn screen_to_world(&self, screen: Vec2, viewport_origin: Vec2) -> Vec2 {
-        screen_to_world(screen, self.pan, self.zoom, viewport_origin)
+        self.transform(viewport_origin).screen_to_world(screen)
     }
 
     pub fn zoom_at(&mut self, factor: f32, anchor_screen: Vec2, viewport_origin: Vec2) {
-        let old_zoom = self.zoom;
-        let new_zoom = (old_zoom * factor).clamp(0.2, 3.0);
-        let world_anchor = (anchor_screen - viewport_origin) * (1.0 / old_zoom) - self.pan;
-        self.pan = (anchor_screen - viewport_origin) * (1.0 / new_zoom) - world_anchor;
-        self.zoom = new_zoom;
+        let mut transform = self.transform(viewport_origin);
+        transform.zoom_at(factor, anchor_screen, 0.2, 3.0);
+        self.pan = transform.pan;
+        self.zoom = transform.zoom;
     }
 
     pub fn pan_by(&mut self, delta_screen: Vec2) {
-        self.pan = self.pan + delta_screen * (1.0 / self.zoom);
+        let mut transform = self.transform(Vec2::ZERO);
+        transform.pan_by(delta_screen);
+        self.pan = transform.pan;
+        self.zoom = transform.zoom;
     }
 
     pub fn input_pin_world_pos(&self, node: &GraphNode, pin_idx: usize) -> Vec2 {
@@ -202,69 +208,37 @@ impl NodeEditor {
         id
     }
 
+    /// Stable document-order tie breaking; cyclic nodes are not scheduled.
+    /// Dangling links are ignored rather than creating phantom dependencies.
     pub fn execution_order(&self) -> Vec<String> {
-        let mut in_degrees: HashMap<String, usize> = HashMap::new();
-        let mut adj: HashMap<String, Vec<String>> = HashMap::new();
-
-        for node in &self.nodes {
-            in_degrees.insert(node.id.clone(), 0);
-            adj.insert(node.id.clone(), Vec::new());
-        }
-
-        for conn in &self.connections {
-            if let Some(deg) = in_degrees.get_mut(&conn.to_node) {
-                *deg += 1;
-            }
-            if let Some(list) = adj.get_mut(&conn.from_node) {
-                list.push(conn.to_node.clone());
-            }
-        }
-
-        let mut queue: VecDeque<String> = VecDeque::new();
-        for (id, &deg) in &in_degrees {
-            if deg == 0 {
-                queue.push_back(id.clone());
-            }
-        }
-
-        let mut order = Vec::new();
-        while let Some(curr) = queue.pop_front() {
-            order.push(curr.clone());
-            if let Some(neighbors) = adj.get(&curr) {
-                for nxt in neighbors {
-                    if let Some(deg) = in_degrees.get_mut(nxt) {
-                        *deg -= 1;
-                        if *deg == 0 {
-                            queue.push_back(nxt.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        order
+        self.index_cache
+            .for_nodes(&self.nodes)
+            .execution_order(&self.connections)
+            .iter()
+            .map(|&i| self.nodes[i].id.clone())
+            .collect()
     }
 
     pub fn export_pipeline_manifest(&self) -> String {
-        let order = self.execution_order();
-        let mut lines = Vec::new();
-        lines.push("# Rupayan Flow / Sutro Visual Pipeline Manifest".to_string());
-        lines.push(format!("Total Nodes: {}", self.nodes.len()));
-        lines.push(format!("Total Connections: {}", self.connections.len()));
-        lines.push("Execution Schedule:".to_string());
-
-        for (idx, node_id) in order.iter().enumerate() {
-            if let Some(node) = self.nodes.iter().find(|n| n.id == *node_id) {
-                lines.push(format!(
-                    "  [{}] Node '{}' ({})",
-                    idx + 1,
-                    node.title,
-                    node.category
-                ));
-            }
+        use std::fmt::Write;
+        let mut output = String::new();
+        writeln!(output, "# Rupayan Flow / Sutro Visual Pipeline Manifest").unwrap();
+        writeln!(output, "Total Nodes: {}", self.nodes.len()).unwrap();
+        writeln!(output, "Total Connections: {}", self.connections.len()).unwrap();
+        write!(output, "Execution Schedule:").unwrap();
+        let mut index = self.index_cache.for_nodes(&self.nodes);
+        for (idx, &i) in index.execution_order(&self.connections).iter().enumerate() {
+            let node = &self.nodes[i];
+            write!(
+                output,
+                "\n  [{}] Node '{}' ({})",
+                idx + 1,
+                node.title,
+                node.category
+            )
+            .unwrap();
         }
-
-        lines.join("\n")
+        output
     }
 
     pub fn hit_test_pin(&self, world_pos: Vec2) -> Option<(String, String, bool)> {
@@ -287,35 +261,20 @@ impl NodeEditor {
     }
 
     pub fn hit_test_node(&self, world_pos: Vec2) -> Option<String> {
-        for node in self.nodes.iter().rev() {
-            let rect = Rect::from_min_size(node.pos, node.size);
-            if rect.contains(world_pos) {
-                return Some(node.id.clone());
-            }
+        if !world_pos.x.is_finite() || !world_pos.y.is_finite() {
+            return None;
         }
-        None
+        let mut index = self.index_cache.for_nodes(&self.nodes);
+        index
+            .query(Rect::from_min_max(world_pos, world_pos))
+            .last()
+            .map(|&i| self.nodes[i].id.clone())
     }
 
     pub fn can_reach(&self, start: &str, target: &str) -> bool {
-        if start == target {
-            return true;
-        }
-        let mut visited = HashSet::new();
-        let mut queue = VecDeque::new();
-        queue.push_back(start.to_string());
-        visited.insert(start.to_string());
-
-        while let Some(curr) = queue.pop_front() {
-            for conn in &self.connections {
-                if conn.from_node == curr && visited.insert(conn.to_node.clone()) {
-                    if conn.to_node == target {
-                        return true;
-                    }
-                    queue.push_back(conn.to_node.clone());
-                }
-            }
-        }
-        false
+        self.index_cache
+            .for_nodes(&self.nodes)
+            .can_reach(&self.connections, start, target)
     }
 
     pub fn delete_selected(&mut self) {
@@ -477,6 +436,15 @@ impl NodeEditor {
         }
     }
 
+    /// Clear transient gestures without connecting a wire or applying a marquee.
+    /// Already-applied node movement is retained; undo is a separate operation.
+    pub fn cancel_pointer(&mut self) {
+        self.marquee_start = None;
+        self.marquee_current = None;
+        self.dragging_node = None;
+        self.pending_wire = None;
+    }
+
     pub fn handle_mouse_up(&mut self, screen_pos: Vec2, button: PointerButton, viewport: Rect) {
         if button == PointerButton::Primary {
             let world_pos = self.screen_to_world(screen_pos, viewport.min);
@@ -586,7 +554,10 @@ impl NodeEditor {
     }
 
     pub fn handle_scroll(&mut self, delta: Vec2, screen_pos: Vec2, viewport: Rect) {
-        let zoom_factor = if delta.y > 0.0 { 1.1 } else { 0.9 };
+        if !delta.y.is_finite() || delta.y == 0.0 {
+            return;
+        }
+        let zoom_factor = 1.1_f32.powf(delta.y.clamp(-20.0, 20.0));
         self.zoom_at(zoom_factor, screen_pos, viewport.min);
     }
 
@@ -610,13 +581,16 @@ impl NodeEditor {
         // 2. Connections
         let view = (self.pan, self.zoom, viewport.min);
         let pin_colors = &self.pin_colors;
-        render_connections_with(
+        let mut index = self.index_cache.for_nodes(&self.nodes);
+        render_connections_indexed(
             buf,
             &self.nodes,
             &self.connections,
             view,
             palette,
             pin_colors,
+            Some(viewport),
+            |id| index.get(id),
         );
 
         // 3. Pending wire
@@ -630,9 +604,11 @@ impl NodeEditor {
         }
 
         // 4. Nodes
-        render_nodes_with(
+        let world = self.transform(viewport.min).world_rect(viewport);
+        let visible = index.query(world);
+        render_nodes_iter(
             buf,
-            &self.nodes,
+            visible.iter().map(|&i| &self.nodes[i]),
             &self.selected_nodes,
             view,
             viewport,

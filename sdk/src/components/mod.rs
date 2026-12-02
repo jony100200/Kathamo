@@ -8,6 +8,7 @@ use ui_platform::{Key, PointerButton, PointerState};
 use ui_render::command::DrawCommand;
 use ui_render::CommandBuffer;
 use ui_themes::ThemePalette;
+use ui_widgets::virtual_list::FixedRows;
 
 // -----------------------------------------------------------------------------
 // 1. MENU SYSTEM & TOOLBAR
@@ -518,13 +519,13 @@ impl MenuBar {
                 });
             }
 
-            cmd_buf.push(DrawCommand::Text {
-                text: menu.title.clone(),
-                pos: Vec2::new(item_rect.min.x + 10.0, text_y),
-                size: MENU_TITLE_PX,
-                color: palette.text_muted.lerp(palette.text, t.max(0.6)),
-                strong: false,
-            });
+            cmd_buf.push_text(
+                &menu.title,
+                Vec2::new(item_rect.min.x + 10.0, text_y),
+                MENU_TITLE_PX,
+                palette.text_muted.lerp(palette.text, t.max(0.6)),
+                false,
+            );
         }
 
         // Open dropdowns, outermost first so each submenu paints over its parent.
@@ -614,27 +615,27 @@ impl MenuBar {
                 });
             }
 
-            cmd_buf.push(DrawCommand::Text {
-                text: item.label.clone(),
-                pos: Vec2::new(r.min.x + 8.0 + check_col, r.min.y + 5.0),
-                size: 11.5,
-                color: if item.enabled {
+            cmd_buf.push_text(
+                &item.label,
+                Vec2::new(r.min.x + 8.0 + check_col, r.min.y + 5.0),
+                11.5,
+                if item.enabled {
                     palette.text
                 } else {
                     palette.text_muted.with_alpha(120)
                 },
-                strong: false,
-            });
+                false,
+            );
 
             if let Some(sc) = &item.shortcut {
                 let sc_w = ui_render::measure_text(sc, 10.5, false);
-                cmd_buf.push(DrawCommand::Text {
-                    text: sc.clone(),
-                    pos: Vec2::new(r.max.x - 10.0 - sc_w, r.min.y + 6.0),
-                    size: 10.5,
-                    color: palette.text_muted,
-                    strong: false,
-                });
+                cmd_buf.push_text(
+                    &sc,
+                    Vec2::new(r.max.x - 10.0 - sc_w, r.min.y + 6.0),
+                    10.5,
+                    palette.text_muted,
+                    false,
+                );
             }
 
             if item.submenu.is_some() {
@@ -754,26 +755,26 @@ impl ContextMenu {
                 });
             }
 
-            cmd_buf.push(DrawCommand::Text {
-                text: item.label.clone(),
-                pos: Vec2::new(r.min.x + 8.0, r.min.y + 5.0),
-                size: 11.5,
-                color: if item.enabled {
+            cmd_buf.push_text(
+                &item.label,
+                Vec2::new(r.min.x + 8.0, r.min.y + 5.0),
+                11.5,
+                if item.enabled {
                     palette.text
                 } else {
                     palette.text_muted.with_alpha(120)
                 },
-                strong: false,
-            });
+                false,
+            );
 
             if let Some(sc) = &item.shortcut {
-                cmd_buf.push(DrawCommand::Text {
-                    text: sc.clone(),
-                    pos: Vec2::new(r.max.x - 45.0, r.min.y + 5.0),
-                    size: 10.5,
-                    color: palette.text_muted,
-                    strong: false,
-                });
+                cmd_buf.push_text(
+                    &sc,
+                    Vec2::new(r.max.x - 45.0, r.min.y + 5.0),
+                    10.5,
+                    palette.text_muted,
+                    false,
+                );
             }
 
             item_y += 26.0;
@@ -911,22 +912,22 @@ impl DialogHost {
         });
 
         // Title
-        cmd_buf.push(DrawCommand::Text {
-            text: self.title.clone(),
-            pos: Vec2::new(modal_rect.min.x + 20.0, modal_rect.min.y + 18.0),
-            size: 15.0,
-            color: palette.text,
-            strong: true,
-        });
+        cmd_buf.push_text(
+            &self.title,
+            Vec2::new(modal_rect.min.x + 20.0, modal_rect.min.y + 18.0),
+            15.0,
+            palette.text,
+            true,
+        );
 
         // Message
-        cmd_buf.push(DrawCommand::Text {
-            text: self.message.clone(),
-            pos: Vec2::new(modal_rect.min.x + 20.0, modal_rect.min.y + 55.0),
-            size: 12.5,
-            color: palette.text_muted,
-            strong: false,
-        });
+        cmd_buf.push_text(
+            &self.message,
+            Vec2::new(modal_rect.min.x + 20.0, modal_rect.min.y + 55.0),
+            12.5,
+            palette.text_muted,
+            false,
+        );
 
         // Cancel Button
         let btn_w = 80.0;
@@ -946,13 +947,13 @@ impl DialogHost {
             radius: CornerRadius::same(4.0),
             stroke: Stroke::new(1.0, palette.border),
         });
-        cmd_buf.push(DrawCommand::Text {
-            text: self.cancel_text.clone(),
-            pos: Vec2::new(cancel_rect.min.x + 18.0, cancel_rect.min.y + 7.0),
-            size: 11.5,
-            color: palette.text,
-            strong: false,
-        });
+        cmd_buf.push_text(
+            &self.cancel_text,
+            Vec2::new(cancel_rect.min.x + 18.0, cancel_rect.min.y + 7.0),
+            11.5,
+            palette.text,
+            false,
+        );
 
         // Confirm Button (Accent)
         let confirm_rect = Rect::from_min_size(
@@ -970,13 +971,13 @@ impl DialogHost {
             radius: CornerRadius::same(4.0),
             stroke: Stroke::NONE,
         });
-        cmd_buf.push(DrawCommand::Text {
-            text: self.confirm_text.clone(),
-            pos: Vec2::new(confirm_rect.min.x + 16.0, confirm_rect.min.y + 7.0),
-            size: 11.5,
-            color: Color::WHITE,
-            strong: true,
-        });
+        cmd_buf.push_text(
+            &self.confirm_text,
+            Vec2::new(confirm_rect.min.x + 16.0, confirm_rect.min.y + 7.0),
+            11.5,
+            Color::WHITE,
+            true,
+        );
     }
 }
 
@@ -1238,6 +1239,28 @@ pub struct AssetBrowser {
     pub scroll_offset: f32,
 }
 
+// Unfiltered catalogs borrow their existing storage; filtered catalogs preserve
+// the public order without cloning entire AssetItem records.
+enum AssetSelection<'a> {
+    All(&'a [AssetItem]),
+    Filtered(Vec<&'a AssetItem>),
+}
+
+impl AssetSelection<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::All(items) => items.len(),
+            Self::Filtered(items) => items.len(),
+        }
+    }
+    fn get(&self, index: usize) -> Option<&AssetItem> {
+        match self {
+            Self::All(items) => items.get(index),
+            Self::Filtered(items) => items.get(index).copied(),
+        }
+    }
+}
+
 impl Default for AssetBrowser {
     fn default() -> Self {
         Self::new()
@@ -1262,8 +1285,10 @@ impl AssetBrowser {
 
     pub fn categories(&self) -> Vec<String> {
         let mut cats = vec!["All".to_string()];
+        let mut seen = std::collections::HashSet::new();
+        seen.insert("All");
         for item in &self.items {
-            if !cats.contains(&item.category) {
+            if seen.insert(item.category.as_str()) {
                 cats.push(item.category.clone());
             }
         }
@@ -1271,23 +1296,54 @@ impl AssetBrowser {
     }
 
     pub fn filtered_items(&self) -> Vec<&AssetItem> {
+        let query = self.search_query.to_lowercase();
         self.items
             .iter()
             .filter(|i| {
                 if self.active_category != "All" && i.category != self.active_category {
                     return false;
                 }
-                if !self.search_query.is_empty()
-                    && !i
-                        .name
-                        .to_lowercase()
-                        .contains(&self.search_query.to_lowercase())
-                {
+                if !self.search_query.is_empty() && !i.name.to_lowercase().contains(&query) {
                     return false;
                 }
                 true
             })
             .collect()
+    }
+
+    fn selection(&self) -> AssetSelection<'_> {
+        if self.active_category == "All" && self.search_query.is_empty() {
+            AssetSelection::All(&self.items)
+        } else {
+            AssetSelection::Filtered(self.filtered_items())
+        }
+    }
+
+    fn columns(width: f32) -> usize {
+        ((width - 10.0) / 120.0).floor().max(1.0) as usize
+    }
+
+    fn rows(&self, content: Rect, count: usize) -> FixedRows {
+        let (rows, height, top) = match self.view_mode {
+            AssetViewMode::Grid => (count.div_ceil(Self::columns(content.width())), 130.0, 10.0),
+            AssetViewMode::List => (count, 28.0, 4.0),
+        };
+        FixedRows::new(
+            rows,
+            height,
+            (content.height() - top).max(0.0) as f64,
+            self.scroll_offset as f64,
+        )
+    }
+
+    pub fn scroll_by(&mut self, delta: f32, bounds: Rect) {
+        let content = Rect::from_min_size(
+            bounds.min + Vec2::new(0.0, 36.0),
+            Vec2::new(bounds.width(), (bounds.height() - 36.0).max(0.0)),
+        );
+        let rows = self.rows(content, self.selection().len());
+        let delta = if delta.is_finite() { delta as f64 } else { 0.0 };
+        self.scroll_offset = (rows.offset + delta).clamp(0.0, rows.max_scroll()) as f32;
     }
 
     pub fn handle_mouse_down(
@@ -1307,49 +1363,44 @@ impl AssetBrowser {
         );
 
         if content_rect.contains(pos) {
-            let hit_id = match self.view_mode {
+            let selection = self.selection();
+            let rows = self.rows(content_rect, selection.len());
+            let local_x = pos.x - content_rect.min.x;
+            let local_y = pos.y - content_rect.min.y;
+            let index = match self.view_mode {
                 AssetViewMode::Grid => {
-                    let card_w = 110.0;
-                    let card_h = 120.0;
-                    let padding = 10.0;
-                    let cols = ((content_rect.width() - padding) / (card_w + padding))
-                        .floor()
-                        .max(1.0) as usize;
-                    let mut found = None;
-
-                    for (idx, item) in self.filtered_items().iter().enumerate() {
-                        let col = idx % cols;
-                        let row = idx / cols;
-                        let x = content_rect.min.x + padding + (col as f32 * (card_w + padding));
-                        let y = content_rect.min.y + padding + (row as f32 * (card_h + padding))
-                            - self.scroll_offset;
-                        let r = Rect::from_min_size(Vec2::new(x, y), Vec2::new(card_w, card_h));
-                        if r.contains(pos) {
-                            found = Some(item.id.clone());
-                            break;
-                        }
+                    let cols = Self::columns(content_rect.width());
+                    let x = local_x - 10.0;
+                    let y = local_y as f64 - 10.0 + rows.offset;
+                    let col = (x / 120.0).floor() as usize;
+                    let row = (y / 130.0).floor() as usize;
+                    if x >= 0.0
+                        && y >= 0.0
+                        && col < cols
+                        && x % 120.0 <= 110.0
+                        && y % 130.0 <= 120.0
+                    {
+                        row.checked_mul(cols).and_then(|n| n.checked_add(col))
+                    } else {
+                        None
                     }
-                    found
                 }
                 AssetViewMode::List => {
-                    let row_h = 28.0;
-                    let mut found = None;
-                    for (idx, item) in self.filtered_items().iter().enumerate() {
-                        let y =
-                            content_rect.min.y + 4.0 + (idx as f32 * row_h) - self.scroll_offset;
-                        let r = Rect::from_min_size(
-                            Vec2::new(content_rect.min.x + 8.0, y),
-                            Vec2::new(content_rect.width() - 16.0, row_h - 2.0),
-                        );
-                        if r.contains(pos) {
-                            found = Some(item.id.clone());
-                            break;
-                        }
+                    let y = local_y as f64 - 4.0 + rows.offset;
+                    if local_x >= 8.0
+                        && local_x <= content_rect.width() - 8.0
+                        && y >= 0.0
+                        && y % 28.0 <= 26.0
+                    {
+                        Some((y / 28.0).floor() as usize)
+                    } else {
+                        None
                     }
-                    found
                 }
             };
-
+            let hit_id = index
+                .and_then(|i| selection.get(i))
+                .map(|item| item.id.clone());
             if let Some(id) = hit_id {
                 self.selected_id = Some(id.clone());
                 return Some(id);
@@ -1408,17 +1459,17 @@ impl AssetBrowser {
                     Stroke::new(1.0, palette.border)
                 },
             });
-            cmd_buf.push(DrawCommand::Text {
-                text: cat.clone(),
-                pos: Vec2::new(pill_r.min.x + 8.0, pill_r.min.y + 5.0),
-                size: 11.0,
-                color: if is_sel {
+            cmd_buf.push_text(
+                &cat,
+                Vec2::new(pill_r.min.x + 8.0, pill_r.min.y + 5.0),
+                11.0,
+                if is_sel {
                     Color::WHITE
                 } else {
                     palette.text_muted
                 },
-                strong: is_sel,
-            });
+                is_sel,
+            );
 
             cat_x += pill_w + 6.0;
         }
@@ -1428,23 +1479,26 @@ impl AssetBrowser {
             Vec2::new(bounds.min.x, bounds.min.y + header_h),
             Vec2::new(bounds.width(), bounds.height() - header_h),
         );
-        let filtered = self.filtered_items();
+        let filtered = self.selection();
+        let rows = self.rows(content_rect, filtered.len());
+        cmd_buf.push(DrawCommand::ClipPush { rect: content_rect });
 
         match self.view_mode {
             AssetViewMode::Grid => {
                 let card_w = 110.0;
                 let card_h = 120.0;
                 let padding = 10.0;
-                let cols = ((content_rect.width() - padding) / (card_w + padding))
-                    .floor()
-                    .max(1.0) as usize;
+                let cols = Self::columns(content_rect.width());
+                let range = rows.visible(1);
+                let first = range.start.saturating_mul(cols).min(filtered.len());
+                let end = range.end.saturating_mul(cols).min(filtered.len());
 
-                for (idx, item) in filtered.iter().enumerate() {
+                for idx in first..end {
+                    let item = filtered.get(idx).expect("visible index");
                     let col = idx % cols;
                     let row = idx / cols;
                     let x = content_rect.min.x + padding + (col as f32 * (card_w + padding));
-                    let y = content_rect.min.y + padding + (row as f32 * (card_h + padding))
-                        - self.scroll_offset;
+                    let y = content_rect.min.y + padding + rows.row_y(row);
                     let r = Rect::from_min_size(Vec2::new(x, y), Vec2::new(card_w, card_h));
 
                     if r.max.y < content_rect.min.y || r.min.y > content_rect.max.y {
@@ -1508,28 +1562,29 @@ impl AssetBrowser {
                     }
 
                     // Item Name
-                    cmd_buf.push(DrawCommand::Text {
-                        text: item.name.clone(),
-                        pos: Vec2::new(r.min.x + 8.0, r.min.y + 82.0),
-                        size: 11.0,
-                        color: palette.text,
-                        strong: is_sel,
-                    });
+                    cmd_buf.push_text(
+                        &item.name,
+                        Vec2::new(r.min.x + 8.0, r.min.y + 82.0),
+                        11.0,
+                        palette.text,
+                        is_sel,
+                    );
 
                     // Meta / Category
-                    cmd_buf.push(DrawCommand::Text {
-                        text: item.category.clone(),
-                        pos: Vec2::new(r.min.x + 8.0, r.min.y + 98.0),
-                        size: 9.5,
-                        color: palette.text_muted,
-                        strong: false,
-                    });
+                    cmd_buf.push_text(
+                        &item.category,
+                        Vec2::new(r.min.x + 8.0, r.min.y + 98.0),
+                        9.5,
+                        palette.text_muted,
+                        false,
+                    );
                 }
             }
             AssetViewMode::List => {
                 let row_h = 28.0;
-                for (idx, item) in filtered.iter().enumerate() {
-                    let y = content_rect.min.y + 4.0 + (idx as f32 * row_h) - self.scroll_offset;
+                for idx in rows.visible(1) {
+                    let item = filtered.get(idx).expect("visible index");
+                    let y = content_rect.min.y + 4.0 + rows.row_y(idx);
                     let r = Rect::from_min_size(
                         Vec2::new(content_rect.min.x + 8.0, y),
                         Vec2::new(content_rect.width() - 16.0, row_h - 2.0),
@@ -1559,24 +1614,25 @@ impl AssetBrowser {
                         },
                     });
 
-                    cmd_buf.push(DrawCommand::Text {
-                        text: item.name.clone(),
-                        pos: Vec2::new(r.min.x + 12.0, r.min.y + 6.0),
-                        size: 11.5,
-                        color: palette.text,
-                        strong: is_sel,
-                    });
+                    cmd_buf.push_text(
+                        &item.name,
+                        Vec2::new(r.min.x + 12.0, r.min.y + 6.0),
+                        11.5,
+                        palette.text,
+                        is_sel,
+                    );
 
-                    cmd_buf.push(DrawCommand::Text {
-                        text: item.category.clone(),
-                        pos: Vec2::new(r.max.x - 120.0, r.min.y + 6.0),
-                        size: 10.5,
-                        color: palette.text_muted,
-                        strong: false,
-                    });
+                    cmd_buf.push_text(
+                        &item.category,
+                        Vec2::new(r.max.x - 120.0, r.min.y + 6.0),
+                        10.5,
+                        palette.text_muted,
+                        false,
+                    );
                 }
             }
         }
+        cmd_buf.push(DrawCommand::ClipPop);
     }
 }
 
@@ -1636,6 +1692,26 @@ impl ConsoleView {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.scroll_offset = 0.0;
+    }
+
+    fn rows(&self, bounds: Rect) -> FixedRows {
+        let height = (bounds.height() - 36.0).max(0.0) as f64;
+        let offset = if self.auto_scroll {
+            f64::INFINITY
+        } else {
+            self.scroll_offset as f64
+        };
+        FixedRows::new(self.entries.len(), 20.0, height, offset)
+    }
+
+    /// Positive pixels move toward newer entries; reaching the tail resumes follow mode.
+    pub fn scroll_by(&mut self, delta: f32, bounds: Rect) {
+        let rows = self.rows(bounds);
+        let delta = if delta.is_finite() { delta as f64 } else { 0.0 };
+        let next = (rows.offset + delta).clamp(0.0, rows.max_scroll());
+        self.auto_scroll = next >= rows.max_scroll();
+        self.scroll_offset = next as f32;
     }
 
     pub fn render(&self, cmd_buf: &mut CommandBuffer, bounds: Rect, palette: &ThemePalette) {
@@ -1647,10 +1723,15 @@ impl ConsoleView {
             stroke: Stroke::NONE,
         });
 
-        let line_h = 20.0;
-        let mut y = bounds.min.y + 8.0;
-
-        for entry in self.entries.iter().rev().take(30).rev() {
+        let rows = self.rows(bounds);
+        let content = Rect::from_min_size(
+            bounds.min + Vec2::new(0.0, 8.0),
+            Vec2::new(bounds.width(), rows.viewport_height as f32),
+        );
+        cmd_buf.push(DrawCommand::ClipPush { rect: content });
+        for index in rows.visible(0) {
+            let entry = &self.entries[index];
+            let y = content.min.y + rows.row_y(index);
             let level_color = match entry.level {
                 ConsoleLogLevel::Info => palette.text,
                 ConsoleLogLevel::Warning => Color::rgb(240, 180, 50),
@@ -1672,12 +1753,8 @@ impl ConsoleView {
                 color: level_color,
                 strong: entry.level == ConsoleLogLevel::Error,
             });
-
-            y += line_h;
-            if y > bounds.max.y - 30.0 {
-                break;
-            }
         }
+        cmd_buf.push(DrawCommand::ClipPop);
 
         // Bottom prompt separator
         let prompt_rect = Rect::from_min_size(
@@ -1736,6 +1813,89 @@ mod tests {
         let action = bar.handle_mouse_down(Vec2::new(30.0, 45.0), PointerButton::Primary, bounds);
         assert_eq!(action, Some("file_new".into()));
         assert_eq!(bar.open_menu_idx, None);
+    }
+
+    #[test]
+    fn virtualized_asset_hit_and_scroll_use_same_geometry() {
+        let mut assets = AssetBrowser::new();
+        assets.view_mode = AssetViewMode::List;
+        for i in 0..100_000 {
+            assets.add_item(AssetItem::new(i.to_string(), format!("Asset {i}"), "Mesh"));
+        }
+        assert!(matches!(assets.selection(), AssetSelection::All(_)));
+        let bounds = Rect::from_min_size(Vec2::ZERO, Vec2::new(320.0, 320.0));
+        assets.scroll_offset = 28.0 * 50_000.0;
+        assert_eq!(
+            assets
+                .handle_mouse_down(Vec2::new(20.0, 45.0), PointerButton::Primary, bounds)
+                .as_deref(),
+            Some("50000")
+        );
+        let mut commands = CommandBuffer::new();
+        assets.render(
+            &mut commands,
+            bounds,
+            &PointerState::default(),
+            &ThemePalette::dark(),
+        );
+        assert!(
+            commands.len() < 100,
+            "only viewport list rows should produce commands"
+        );
+        assets.view_mode = AssetViewMode::Grid;
+        assets.scroll_offset = 130.0 * 25_000.0;
+        assert_eq!(
+            assets
+                .handle_mouse_down(Vec2::new(20.0, 50.0), PointerButton::Primary, bounds)
+                .as_deref(),
+            Some("50000")
+        );
+        assert_eq!(
+            assets.handle_mouse_down(Vec2::new(125.0, 50.0), PointerButton::Primary, bounds),
+            None
+        );
+        commands.clear();
+        assets.render(
+            &mut commands,
+            bounds,
+            &PointerState::default(),
+            &ThemePalette::dark(),
+        );
+        assert!(
+            commands.len() < 100,
+            "only viewport grid cards should produce commands"
+        );
+        assets.view_mode = AssetViewMode::List;
+        assets.search_query = "Asset 50000".into();
+        assets.scroll_by(0.0, bounds);
+        assert_eq!(assets.scroll_offset, 0.0);
+        assert_eq!(
+            assets
+                .handle_mouse_down(Vec2::new(20.0, 45.0), PointerButton::Primary, bounds)
+                .as_deref(),
+            Some("50000")
+        );
+    }
+
+    #[test]
+    fn console_visible_window_follows_tail_and_scrolls_history() {
+        let mut console = ConsoleView::new();
+        for i in 0..100_000 {
+            console.push(i.to_string(), ConsoleLogLevel::Info);
+        }
+        let bounds = Rect::from_min_size(Vec2::ZERO, Vec2::new(320.0, 236.0));
+        assert_eq!(console.rows(bounds).visible(0), 99_990..100_000);
+        let mut commands = CommandBuffer::new();
+        console.render(&mut commands, bounds, &ThemePalette::dark());
+        assert_eq!(commands.commands().iter().filter(|cmd| matches!(cmd, DrawCommand::Text { text, .. } if text.starts_with("[INFO]"))).count(), 10);
+        console.scroll_by(-200.0, bounds);
+        assert!(!console.auto_scroll);
+        assert_eq!(console.rows(bounds).visible(0), 99_980..99_990);
+        console.push("new", ConsoleLogLevel::Info);
+        assert_eq!(console.rows(bounds).visible(0), 99_980..99_990);
+        console.scroll_by(1000.0, bounds);
+        assert!(console.auto_scroll);
+        assert_eq!(console.rows(bounds).visible(0), 99_991..100_001);
     }
 
     #[test]

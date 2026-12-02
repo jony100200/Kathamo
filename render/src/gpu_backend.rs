@@ -14,7 +14,11 @@ use crate::atlas_pack::{AtlasKey, ShelfPacker, Slot, ATLAS_SIZE};
 use crate::backdrop::BackdropBlur;
 use crate::backend::{BackendKind, RenderBackend, RenderStats};
 use crate::command::{CommandBuffer, DrawCommand};
-use crate::shapes::flatten_cubic;
+use crate::resources::{
+    self, AdaptiveProfile, EvictionCandidate, GpuResourceBudget, GpuResourceStats, ImageResidency,
+    RenderingProfile, ResourcePressure,
+};
+use crate::shapes::cubic_points;
 use crate::text::{self, Face, GlyphKey, Mask};
 use crate::vector::{IconKey, IconRasterCache};
 use bytemuck::{Pod, Zeroable};
@@ -29,6 +33,9 @@ pub type SharedWindow = Arc<dyn wgpu::WindowHandle>;
 
 /// Batch marker: sample the blurred frame copy instead of an uploaded image.
 const BACKDROP_TEXTURE: u64 = u64::MAX;
+const INITIAL_VERTEX_BYTES: u64 = 1 << 16;
+const INITIAL_INDEX_BYTES: u64 = 1 << 15;
+const ATLAS_METADATA_LIMIT: usize = 16_384;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -64,6 +71,8 @@ struct GpuImage {
     _view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
     size: (u32, u32),
+    residency: ImageResidency,
+    last_used: u64,
 }
 
 enum Target {
@@ -114,8 +123,12 @@ pub struct GpuBackend {
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
     batches: Vec<Batch>,
-    clip_stack: Vec<Rect>,
+    clip_stack: Vec<Option<Rect>>,
     images: HashMap<u64, GpuImage>,
+    resource_budget: GpuResourceBudget,
+    owned_image_bytes: u64,
+    cache_evictions: u64,
+    use_clock: u64,
     backdrop: Option<(BackdropBlur, wgpu::BindGroup)>,
 
     packer: ShelfPacker,
@@ -178,16 +191,39 @@ impl DeviceState {
                 compatible_surface: surface,
             }))
         };
-        let adapter = request(preferred)
-            .or_else(|| request(wgpu::PowerPreference::HighPerformance))
-            .or_else(|| {
-                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::LowPower,
-                    force_fallback_adapter: true,
-                    compatible_surface: surface,
-                }))
-            })
-            .ok_or_else(|| "no compatible GPU adapter found".to_string())?;
+        let adapter = if let Ok(name) = std::env::var("KATHAMO_GPU_ADAPTER") {
+            let name = name.trim().to_ascii_lowercase();
+            if name.is_empty() {
+                return Err("KATHAMO_GPU_ADAPTER must not be empty".into());
+            }
+            let mut matches = instance
+                .enumerate_adapters(wgpu::Backends::all())
+                .into_iter()
+                .filter(|adapter| {
+                    adapter.get_info().name.to_ascii_lowercase().contains(&name)
+                        && surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+                });
+            let selected = matches
+                .next()
+                .ok_or_else(|| format!("No compatible GPU matches '{name}'"))?;
+            if matches.next().is_some() {
+                return Err(format!(
+                    "Multiple GPUs match '{name}'; specify a more precise adapter name or backend"
+                ));
+            }
+            selected
+        } else {
+            request(preferred)
+                .or_else(|| request(wgpu::PowerPreference::HighPerformance))
+                .or_else(|| {
+                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::LowPower,
+                        force_fallback_adapter: true,
+                        compatible_surface: surface,
+                    }))
+                })
+                .ok_or_else(|| "no compatible GPU adapter found".to_string())?
+        };
 
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
@@ -426,8 +462,8 @@ impl DeviceState {
             cache: None,
         });
 
-        let vbuf = Self::make_buffer(&device, 1 << 16, wgpu::BufferUsages::VERTEX);
-        let ibuf = Self::make_buffer(&device, 1 << 15, wgpu::BufferUsages::INDEX);
+        let vbuf = Self::make_buffer(&device, INITIAL_VERTEX_BYTES, wgpu::BufferUsages::VERTEX);
+        let ibuf = Self::make_buffer(&device, INITIAL_INDEX_BYTES, wgpu::BufferUsages::INDEX);
 
         Ok(Self {
             adapter_info: adapter.get_info(),
@@ -538,6 +574,10 @@ impl GpuBackend {
             batches: Vec::new(),
             clip_stack: Vec::new(),
             images: HashMap::new(),
+            resource_budget: GpuResourceBudget::default(),
+            owned_image_bytes: 0,
+            cache_evictions: 0,
+            use_clock: 0,
             backdrop: None,
             packer: ShelfPacker::default(),
             slots: HashMap::new(),
@@ -660,10 +700,213 @@ impl GpuBackend {
         &self.dev.queue
     }
 
+    /// Estimate live renderer-owned allocation sizes, not physical VRAM residency.
+    /// External textures, driver overhead and swapchain allocation are not counted.
+    pub fn resource_stats(&self) -> GpuResourceStats {
+        let mut stats = GpuResourceStats {
+            owned_image_bytes: self.owned_image_bytes,
+            cache_evictions: self.cache_evictions,
+            vertex_buffer_bytes: self.dev.vbuf.size(),
+            index_buffer_bytes: self.dev.ibuf.size(),
+            atlas_bytes: u64::from(ATLAS_SIZE) * u64::from(ATLAS_SIZE),
+            backdrop_bytes: self.backdrop.as_ref().map_or(0, |(blur, _)| {
+                let (w, h) = blur.size();
+                self.backdrop_bytes(w, h)
+            }),
+            offscreen_bytes: if self.is_headless() {
+                self.target_bytes(self.width, self.height)
+            } else {
+                0
+            },
+            ..GpuResourceStats::default()
+        };
+        for image in self.images.values() {
+            if image._texture.is_some() {
+                stats.owned_images += 1;
+                if image.residency != ImageResidency::Pinned {
+                    stats.cached_images += 1;
+                    stats.cached_image_bytes = stats.cached_image_bytes.saturating_add(
+                        resources::image_bytes(image.size.0, image.size.1).unwrap_or(0),
+                    );
+                }
+            } else {
+                stats.external_views += 1;
+            }
+        }
+        stats
+    }
+
+    pub fn resource_budget(&self) -> GpuResourceBudget {
+        self.resource_budget
+    }
+
+    /// Change budget between frames. Existing application images are never
+    /// silently evicted; callers must remove unneeded images before lowering limits.
+    pub fn set_resource_budget(&mut self, budget: GpuResourceBudget) -> Result<(), String> {
+        let stats = self.resource_stats();
+        resources::image_admission(stats.owned_image_bytes, 0, 0, budget.max_owned_image_bytes)?;
+        resources::geometry_capacity(
+            (stats.vertex_buffer_bytes, stats.index_buffer_bytes),
+            (0, 0),
+            self.dev.device.limits().max_buffer_size,
+            budget.max_geometry_bytes,
+        )?;
+        if budget
+            .max_backdrop_bytes
+            .is_some_and(|max| stats.backdrop_bytes > max)
+        {
+            self.backdrop = None;
+        }
+        self.resource_budget = budget;
+        Ok(())
+    }
+
+    fn eviction_candidates(
+        &self,
+        exclude: Option<u64>,
+    ) -> impl Iterator<Item = EvictionCandidate> + '_ {
+        self.images.iter().filter_map(move |(&id, image)| {
+            if Some(id) == exclude
+                || image._texture.is_none()
+                || image.residency == ImageResidency::Pinned
+            {
+                return None;
+            }
+            Some(EvictionCandidate {
+                id,
+                bytes: resources::image_bytes(image.size.0, image.size.1)?,
+                residency: image.residency,
+                last_used: image.last_used,
+            })
+        })
+    }
+
+    fn evict_images(&mut self, ids: &[u64]) {
+        for &id in ids {
+            self.remove_image(id);
+            self.cache_evictions = self.cache_evictions.saturating_add(1);
+        }
+    }
+
+    /// Apply an opt-in profile between frames. Only explicitly cached images
+    /// may be evicted. A rejected transition leaves the current budget intact.
+    pub fn apply_rendering_profile(&mut self, profile: RenderingProfile) -> Result<(), String> {
+        if self.is_device_lost() {
+            return Err("cannot change GPU profile on a lost device".into());
+        }
+        let budget = profile.budget();
+        let victims = resources::eviction_plan(
+            self.owned_image_bytes,
+            0,
+            0,
+            budget.max_owned_image_bytes,
+            ImageResidency::Pinned,
+            self.eviction_candidates(None),
+        )?;
+        resources::geometry_capacity(
+            (INITIAL_VERTEX_BYTES, INITIAL_INDEX_BYTES),
+            (0, 0),
+            self.dev.device.limits().max_buffer_size,
+            budget.max_geometry_bytes,
+        )?;
+        if budget
+            .max_geometry_bytes
+            .is_some_and(|limit| self.dev.vbuf.size().saturating_add(self.dev.ibuf.size()) > limit)
+        {
+            self.trim_transient_resources();
+        }
+        self.evict_images(&victims);
+        self.set_resource_budget(budget)
+    }
+
+    /// Feed an authoritative monitor update between frames (not once per draw).
+    /// The policy retains the previous active profile if a transition is rejected.
+    pub fn observe_resource_pressure(
+        &mut self,
+        policy: &mut AdaptiveProfile,
+        pressure: ResourcePressure,
+    ) -> Result<RenderingProfile, String> {
+        let next = policy.observe(pressure);
+        if next != policy.active() || self.resource_budget != next.budget() {
+            self.apply_rendering_profile(next)?;
+            policy.applied(next);
+        }
+        Ok(policy.active())
+    }
+
+    /// Apply a sequenced observation from a host resource monitor between frames.
+    /// Repeated redraws with the same observation do not advance recovery hysteresis.
+    pub fn observe_resource_sample(
+        &mut self,
+        policy: &mut AdaptiveProfile,
+        sample: crate::resources::ResourceSample,
+    ) -> Result<RenderingProfile, String> {
+        let next = policy.observe_sample(sample);
+        if next != policy.active() || self.resource_budget != next.budget() {
+            self.apply_rendering_profile(next)?;
+            policy.applied(next);
+        }
+        Ok(policy.active())
+    }
+
+    /// Query cache residency before re-uploading a decoded preview.
+    pub fn contains_image(&self, id: u64) -> bool {
+        self.images.contains_key(&id)
+    }
+
+    /// Explicit memory-pressure hook, called only between completed frames.
+    /// Releases optional blur and CPU caches, shrinks geometry buffers, preserves images.
+    pub fn trim_transient_resources(&mut self) {
+        self.backdrop = None;
+        self.reset_atlas();
+        self.icons.clear_rasters();
+        self.vertices.clear();
+        self.indices.clear();
+        self.batches.clear();
+        self.clip_stack.clear();
+        self.vertices.shrink_to(1024);
+        self.indices.shrink_to(1536);
+        self.batches.shrink_to(64);
+        self.clip_stack.shrink_to(16);
+        self.slots.shrink_to(256);
+        self.uploads.shrink_to(64);
+        if !self.is_device_lost() {
+            if self.dev.vbuf.size() > INITIAL_VERTEX_BYTES {
+                self.dev.vbuf = DeviceState::make_buffer(
+                    &self.dev.device,
+                    INITIAL_VERTEX_BYTES,
+                    wgpu::BufferUsages::VERTEX,
+                );
+            }
+            if self.dev.ibuf.size() > INITIAL_INDEX_BYTES {
+                self.dev.ibuf = DeviceState::make_buffer(
+                    &self.dev.device,
+                    INITIAL_INDEX_BYTES,
+                    wgpu::BufferUsages::INDEX,
+                );
+            }
+        }
+    }
+
+    fn target_bytes(&self, w: u32, h: u32) -> u64 {
+        let bytes = self.dev.format.block_copy_size(None).unwrap_or(4);
+        u64::from(w.max(1))
+            .saturating_mul(u64::from(h.max(1)))
+            .saturating_mul(u64::from(bytes))
+    }
+
+    fn backdrop_bytes(&self, w: u32, h: u32) -> u64 {
+        BackdropBlur::texture_bytes(w, h, self.dev.format.block_copy_size(None).unwrap_or(4))
+    }
+
     /// Register an existing shader-readable RGBA GPU texture view, without copying its pixels.
     /// Re-register views after a device-loss recovery.
     pub fn register_external_view(&mut self, id: u64, view: wgpu::TextureView) {
+        if id == BACKDROP_TEXTURE {
+            return;
+        } // internal batch marker, never an application texture
         let bind_group = self.make_image_bind_group(&view);
+        self.remove_image(id);
         self.images.insert(
             id,
             GpuImage {
@@ -671,6 +914,8 @@ impl GpuBackend {
                 _view: view,
                 bind_group,
                 size: (0, 0),
+                residency: ImageResidency::Pinned,
+                last_used: self.use_clock,
             },
         );
     }
@@ -715,6 +960,40 @@ impl GpuBackend {
         height: u32,
         rgba: &[u8],
     ) -> Result<(), String> {
+        self.upload_image_with_residency(id, width, height, rgba, ImageResidency::Pinned)
+    }
+
+    /// Upload an explicitly disposable cached image. Call between frames;
+    /// the consumer must re-upload an evicted image when it is needed again.
+    pub fn upload_cached_rgba8_image(
+        &mut self,
+        id: u64,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        residency: ImageResidency,
+    ) -> Result<(), String> {
+        if residency == ImageResidency::Pinned {
+            return Err("use upload_rgba8_image for pinned resources".into());
+        }
+        if self
+            .images
+            .get(&id)
+            .is_some_and(|image| image.residency == ImageResidency::Pinned)
+        {
+            return Err("cannot replace a pinned image with a disposable cache entry".into());
+        }
+        self.upload_image_with_residency(id, width, height, rgba, residency)
+    }
+
+    fn upload_image_with_residency(
+        &mut self,
+        id: u64,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        residency: ImageResidency,
+    ) -> Result<(), String> {
         if width == 0
             || height == 0
             || (width as usize)
@@ -725,8 +1004,43 @@ impl GpuBackend {
             return Err("RGBA8 image length must be width * height * 4".into());
         }
 
+        if id == BACKDROP_TEXTURE {
+            return Err("image ID is reserved for the backdrop renderer".into());
+        }
+        let max_dim = self.dev.device.limits().max_texture_dimension_2d;
+        if width > max_dim || height > max_dim {
+            return Err(format!(
+                "RGBA8 texture dimensions exceed device limit {max_dim}"
+            ));
+        }
+        let requested = resources::image_bytes(width, height).ok_or("RGBA8 byte count overflow")?;
+        let replaced = self
+            .images
+            .get(&id)
+            .filter(|i| i._texture.is_some())
+            .and_then(|i| resources::image_bytes(i.size.0, i.size.1))
+            .unwrap_or(0);
+        // Same-size updates do not allocate. Admission applies before new allocation
+        // and leaves the original texture intact when rejected.
+        let victims = resources::eviction_plan(
+            self.owned_image_bytes,
+            replaced,
+            requested,
+            self.resource_budget.max_owned_image_bytes,
+            residency,
+            self.eviction_candidates(Some(id)),
+        )?;
+        self.evict_images(&victims);
+        let projected = resources::image_admission(
+            self.owned_image_bytes,
+            replaced,
+            requested,
+            self.resource_budget.max_owned_image_bytes,
+        )?;
+        self.use_clock = self.use_clock.saturating_add(1);
+
         // Update in place for video frames and painting; only reallocate on resize.
-        if let Some(existing) = self.images.get(&id) {
+        if let Some(existing) = self.images.get_mut(&id) {
             if existing.size == (width, height) {
                 if let Some(texture) = &existing._texture {
                     self.dev.queue.write_texture(
@@ -748,6 +1062,8 @@ impl GpuBackend {
                             depth_or_array_layers: 1,
                         },
                     );
+                    existing.residency = residency;
+                    existing.last_used = self.use_clock;
                     return Ok(());
                 }
             }
@@ -794,13 +1110,22 @@ impl GpuBackend {
                 _view: view,
                 bind_group,
                 size: (width, height),
+                residency,
+                last_used: self.use_clock,
             },
         );
+        self.owned_image_bytes = projected;
         Ok(())
     }
 
     pub fn remove_image(&mut self, id: u64) {
-        self.images.remove(&id);
+        if let Some(image) = self.images.remove(&id) {
+            if image._texture.is_some() {
+                self.owned_image_bytes = self.owned_image_bytes.saturating_sub(
+                    resources::image_bytes(image.size.0, image.size.1).unwrap_or(0),
+                );
+            }
+        }
     }
 
     /// Number of glyph/icon rasters resident in the atlas.
@@ -840,7 +1165,12 @@ impl GpuBackend {
             Vec2::ZERO,
             Vec2::new(self.width as f32 / s, self.height as f32 / s),
         );
-        let r = self.clip_stack.last().copied().unwrap_or(full);
+        let Some(r) = self.clip_stack.last().copied().unwrap_or(Some(full)) else {
+            return [0; 4];
+        };
+        if r.width() <= 0.0 || r.height() <= 0.0 {
+            return [0; 4];
+        }
         let x0 = (r.min.x * s).floor().clamp(0.0, self.width as f32) as u32;
         let y0 = (r.min.y * s).floor().clamp(0.0, self.height as f32) as u32;
         let x1 = (r.max.x * s).ceil().clamp(0.0, self.width as f32) as u32;
@@ -1051,7 +1381,12 @@ impl GpuBackend {
     }
 
     fn tess_backdrop(&mut self, rect: Rect, radius: CornerRadius, tint: Color) {
-        if !self.dev.copy_src {
+        if !self.dev.copy_src
+            || self
+                .resource_budget
+                .max_backdrop_bytes
+                .is_some_and(|limit| self.backdrop_bytes(self.width, self.height) > limit)
+        {
             self.tess_rect(rect, tint.with_alpha(tint.a.max(235)), radius, Stroke::NONE);
             return;
         }
@@ -1085,8 +1420,9 @@ impl GpuBackend {
         if !self
             .batches
             .iter()
-            .any(|b| b.texture_id == Some(BACKDROP_TEXTURE))
+            .any(|b| b.texture_id == Some(BACKDROP_TEXTURE) && b.end > b.start)
         {
+            self.backdrop = None;
             return;
         }
         let size = (self.width, self.height);
@@ -1144,8 +1480,13 @@ impl GpuBackend {
         if let Some(slot) = self.slots.get(&key) {
             return *slot;
         }
+        if self.slots.len() >= ATLAS_METADATA_LIMIT {
+            self.atlas_full = true;
+            return None;
+        }
         let slot = match mask(self) {
             None => None,
+            Some(m) if m.width >= ATLAS_SIZE || m.height >= ATLAS_SIZE => None,
             Some(m) => match self.packer.alloc(m.width, m.height) {
                 Some((x, y)) => {
                     let slot = Slot {
@@ -1214,19 +1555,25 @@ impl GpuBackend {
         }
         let s = self.scale;
         let px = size * s;
-        let Some(layout) = text::shape_tracked(text_str, px, face, tracking * s) else {
+        let Some(layout) = text::shared_layout(text_str, px, face) else {
             self.tess_bitmap_text(text_str, pos, size, color);
             return;
         };
         let origin_x = pos.x * s;
         let baseline = (pos.y * s + layout.cap_height).round();
-        for g in &layout.glyphs {
+        let tracking = text::effective_tracking(text_str, tracking * s);
+        for (index, g) in layout.glyphs.iter().enumerate() {
+            let glyph_x = if tracking == 0.0 {
+                g.x
+            } else {
+                g.x + tracking * index as f32
+            };
             let key = GlyphKey::new(g.font, g.id, px);
             let slot = self.ensure_slot(AtlasKey::Glyph(key), |_| {
                 text::rasterize_glyph(key).map(Arc::new)
             });
             if let Some(slot) = slot {
-                let x = (origin_x + g.x).round() + slot.left as f32;
+                let x = (origin_x + glyph_x).round() + slot.left as f32;
                 let y = (baseline + g.y).round() + slot.top as f32;
                 self.push_mask_quad(slot, x, y, color);
             }
@@ -1262,6 +1609,10 @@ impl GpuBackend {
             width: (rect.width() * s).round() as u32,
             height: (rect.height() * s).round() as u32,
         };
+        if key.width >= ATLAS_SIZE || key.height >= ATLAS_SIZE || key.width == 0 || key.height == 0
+        {
+            return;
+        }
         let slot = self.ensure_slot(AtlasKey::Icon(key), |this| this.icons.get(key, svg));
         if let Some(slot) = slot {
             self.push_mask_quad(
@@ -1279,7 +1630,17 @@ impl GpuBackend {
         self.batches.clear();
         self.clip_stack.clear();
         self.start_batch();
-        for cmd in buffer.commands() {
+        for (cmd, arena_text) in buffer.render_commands() {
+            // Empty nested clips must still process stack changes, but need
+            // neither tessellation nor glyph/texture atlas work.
+            if !matches!(cmd, DrawCommand::ClipPush { .. } | DrawCommand::ClipPop)
+                && self
+                    .batches
+                    .last()
+                    .is_some_and(|b| b.scissor[2] == 0 || b.scissor[3] == 0)
+            {
+                continue;
+            }
             match cmd {
                 DrawCommand::Rect {
                     rect,
@@ -1320,9 +1681,12 @@ impl GpuBackend {
                     end,
                     stroke,
                 } => {
-                    let pts = flatten_cubic(*start, *ctrl1, *ctrl2, *end);
-                    for w in pts.windows(2) {
-                        self.tess_line(w[0], w[1], stroke.width, stroke.color);
+                    let mut points = cubic_points(*start, *ctrl1, *ctrl2, *end);
+                    if let Some(mut previous) = points.next() {
+                        for point in points {
+                            self.tess_line(previous, point, stroke.width, stroke.color);
+                            previous = point;
+                        }
                     }
                 }
                 DrawCommand::Text {
@@ -1331,7 +1695,13 @@ impl GpuBackend {
                     size,
                     color,
                     strong,
-                } => self.tess_text(text, *pos, *size, *color, Face::from_strong(*strong)),
+                } => self.tess_text(
+                    arena_text.unwrap_or(text),
+                    *pos,
+                    *size,
+                    *color,
+                    Face::from_strong(*strong),
+                ),
                 DrawCommand::Code {
                     text,
                     pos,
@@ -1361,7 +1731,9 @@ impl GpuBackend {
                     uv_rect,
                     tint,
                 } => {
-                    if self.images.contains_key(texture_id) {
+                    if let Some(image) = self.images.get_mut(texture_id) {
+                        self.use_clock = self.use_clock.saturating_add(1);
+                        image.last_used = self.use_clock;
                         self.start_image_batch(*texture_id);
                         self.tess_image(*rect, *uv_rect, *tint);
                         self.start_batch();
@@ -1371,12 +1743,10 @@ impl GpuBackend {
                 }
                 DrawCommand::ClipPush { rect } => {
                     let r = match self.clip_stack.last() {
-                        Some(p) => Rect::from_min_max(
-                            Vec2::new(rect.min.x.max(p.min.x), rect.min.y.max(p.min.y)),
-                            Vec2::new(rect.max.x.min(p.max.x), rect.max.y.min(p.max.y)),
-                        ),
-                        None => *rect,
-                    };
+                        Some(parent) => parent.and_then(|p| p.intersect(*rect)),
+                        None => Some(*rect),
+                    }
+                    .filter(|r| r.width() > 0.0 && r.height() > 0.0);
                     self.clip_stack.push(r);
                     self.start_batch();
                 }
@@ -1390,19 +1760,25 @@ impl GpuBackend {
 
     // ---------------------------------------------------------------- execution
 
-    fn ensure_capacity(&mut self) {
+    fn ensure_capacity(&mut self) -> Result<(), String> {
         let vbytes = (self.vertices.len() * std::mem::size_of::<Vertex>()) as u64;
-        if vbytes > self.dev.vbuf.size() {
-            let size = vbytes.next_power_of_two();
-            self.dev.vbuf =
-                DeviceState::make_buffer(&self.dev.device, size, wgpu::BufferUsages::VERTEX);
-        }
         let ibytes = (self.indices.len() * 4) as u64;
-        if ibytes > self.dev.ibuf.size() {
-            let size = ibytes.next_power_of_two();
-            self.dev.ibuf =
-                DeviceState::make_buffer(&self.dev.device, size, wgpu::BufferUsages::INDEX);
+        let current = (self.dev.vbuf.size(), self.dev.ibuf.size());
+        let (vertex, index) = resources::geometry_capacity(
+            current,
+            (vbytes, ibytes),
+            self.dev.device.limits().max_buffer_size,
+            self.resource_budget.max_geometry_bytes,
+        )?;
+        if vertex != current.0 {
+            self.dev.vbuf =
+                DeviceState::make_buffer(&self.dev.device, vertex, wgpu::BufferUsages::VERTEX);
         }
+        if index != current.1 {
+            self.dev.ibuf =
+                DeviceState::make_buffer(&self.dev.device, index, wgpu::BufferUsages::INDEX);
+        }
+        Ok(())
     }
 
     fn upload_atlas(&mut self) {
@@ -1605,6 +1981,7 @@ impl RenderBackend for GpuBackend {
 
     fn begin_frame(&mut self, width: u32, height: u32, clear_color: Color) {
         if width != self.width || height != self.height {
+            self.backdrop = None;
             self.width = width;
             self.height = height;
             if !self.is_device_lost() {
@@ -1653,7 +2030,7 @@ impl RenderBackend for GpuBackend {
         self.dev
             .queue
             .write_buffer(&self.dev.uniform_buf, 0, bytemuck::bytes_of(&globals));
-        self.ensure_capacity();
+        self.ensure_capacity()?;
         if !self.vertices.is_empty() {
             self.dev
                 .queue
@@ -1725,6 +2102,7 @@ impl RenderBackend for GpuBackend {
         self.target = Some(target);
         self.lost = lost;
         self.images.clear(); // Texture views belong to the old device; register again after recovery.
+        self.owned_image_bytes = 0;
         self.backdrop = None;
         self.reset_atlas();
         Ok(())

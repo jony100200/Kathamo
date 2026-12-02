@@ -11,7 +11,7 @@ pub use ui_core::{
 };
 
 // 2. State & Data Binding
-pub use ui_core::{ActionBus, Signal, Store, UndoManager};
+pub use ui_core::{ActionBus, ReversibleEdit, Signal, Store, TransactionHistory, UndoManager};
 
 // 3. Platform & Input
 pub use ui_platform::{
@@ -21,7 +21,9 @@ pub use ui_platform::{
 
 // 4. Render & Commands
 pub use ui_render::{
-    BackendKind, CommandBuffer, CpuBackend, DrawCommand, GpuBackend, RenderBackend, RenderStats,
+    AdaptiveProfile, BackendKind, CommandBuffer, CpuBackend, DrawCommand, GpuBackend,
+    GpuResourceBudget, GpuResourceStats, ImageResidency, RenderBackend, RenderStats,
+    RenderingProfile, ResourcePressure, ResourceSample,
 };
 
 // 5. Themes & Design Tokens
@@ -39,6 +41,7 @@ pub use crate::workspace::{DetachedPanel, Workspace, WorkspaceHost, WorkspacePre
 
 pub use crate::designer::{
     DesignDocument, DesignElement, DesignKind, DesignPlacement, DesignTemplate,
+    VersionedDesignDocument,
 };
 pub use crate::graph_document::GraphDocument;
 pub use crate::runtime::{
@@ -60,9 +63,9 @@ pub use crate::app::{
     AppContext, FileDropEvent, FileDropQueue, HeadlessAppRunner, ImageFrame, KathamoApp, UiWaker,
     WindowRequest,
 };
-pub use crate::native::{run_native, NativeAppRunner};
 #[cfg(target_os = "android")]
 pub use crate::native::{run_android, AndroidApp};
+pub use crate::native::{run_native, NativeAppRunner};
 
 // 11. Agent Inspection & Verification
 pub use crate::inspect::InterfaceInspector;
@@ -73,5 +76,6 @@ pub use ui_widgets::{
     CanvasHost, CanvasHostKind, CanvasStroke, CanvasTool, ChatMessage, ChatRole, ChatTranscript,
     GraphNode, HierarchyEvent, HierarchyItem, HierarchyTree, KathamoUi, KolponaUi, MarkdownView,
     MetadataPropertyInspector, NodeConnection, NodeEditor, NodeGroup, NodePin,
-    PropertyChangedEvent, PropertyItem, PropertyValue, Response, Timeline, TimelineTrack,
+    PropertyChangedEvent, PropertyItem, PropertyValue, Response, StrokeHistory, Timeline,
+    TimelineKeyframeIndex, TimelineTrack, ViewportTransform,
 };

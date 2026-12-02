@@ -328,57 +328,110 @@ pub fn shape(text: &str, px: f32, strong: bool) -> Option<TextLayout> {
     shape_face(text, px, Face::from_strong(strong))
 }
 
-/// Cached layouts; cleared wholesale when full, which is cheaper than LRU
-/// bookkeeping and only costs one re-shape per visible label.
+// Count both entries and retained text/glyph payload capacity. These are
+// per-thread limits, not a process-wide bound or exact allocator accounting.
 const LAYOUT_CACHE_LIMIT: usize = 4096;
+const LAYOUT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
-thread_local! {
-    static LAYOUT_CACHE: std::cell::RefCell<HashMap<(String, u32, Face), TextLayout>> =
-        std::cell::RefCell::new(HashMap::new());
+#[derive(Default)]
+struct LayoutCache {
+    by_style: HashMap<(u32, Face), HashMap<String, Arc<TextLayout>>>,
+    entries: usize,
+    bytes: usize,
 }
 
-/// Shapes `text` with an explicit typeface role. Results are cached per thread.
-/// Like [`shape_face`], with `tracking` extra pixels after every glyph (letter spacing, for
-/// small uppercase labels). Bengali text is never spaced: its glyphs join.
-pub fn shape_tracked(text: &str, px: f32, face: Face, tracking: f32) -> Option<TextLayout> {
-    let mut layout = shape_face(text, px, face)?;
-    if tracking == 0.0 || text.chars().any(is_bengali) {
-        return Some(layout);
+impl LayoutCache {
+    fn get(&self, text: &str, style: (u32, Face)) -> Option<Arc<TextLayout>> {
+        self.by_style.get(&style)?.get(text).cloned()
     }
-    for (i, glyph) in layout.glyphs.iter_mut().enumerate() {
-        glyph.x += tracking * i as f32;
+
+    fn insert(&mut self, text: &str, style: (u32, Face), layout: Arc<TextLayout>) {
+        let bytes = text.len().saturating_add(
+            layout
+                .glyphs
+                .capacity()
+                .saturating_mul(std::mem::size_of::<PlacedGlyph>()),
+        );
+        if bytes > LAYOUT_CACHE_BYTES {
+            return;
+        }
+        if self.entries >= LAYOUT_CACHE_LIMIT
+            || self.bytes.saturating_add(bytes) > LAYOUT_CACHE_BYTES
+        {
+            *self = Self::default();
+        }
+        self.by_style
+            .entry(style)
+            .or_default()
+            .insert(text.to_owned(), layout);
+        self.entries += 1;
+        self.bytes += bytes;
     }
-    layout.advance += tracking * layout.glyphs.len().saturating_sub(1) as f32;
+}
+
+thread_local! {
+    static LAYOUT_CACHE: std::cell::RefCell<LayoutCache> =
+        std::cell::RefCell::new(LayoutCache::default());
+}
+
+/// Borrowed text lookup and shared immutable glyph storage on cache hits.
+/// No cache borrow is held while the caller renders or measures the text.
+pub(crate) fn shared_layout(text: &str, px: f32, face: Face) -> Option<Arc<TextLayout>> {
+    let style = (px.to_bits(), face);
+    if let Some(hit) = LAYOUT_CACHE.with_borrow(|cache| cache.get(text, style)) {
+        return Some(hit);
+    }
+    let layout = Arc::new(shape_uncached(text, px, face)?);
+    LAYOUT_CACHE.with_borrow_mut(|cache| cache.insert(text, style, Arc::clone(&layout)));
     Some(layout)
 }
 
-/// Width of `text` drawn with `face` and `tracking` (see [`shape_tracked`]).
+// Keep Bengali glyph joining and the exact previous tracking arithmetic.
+pub(crate) fn effective_tracking(text: &str, tracking: f32) -> f32 {
+    if tracking == 0.0 || text.chars().any(is_bengali) {
+        0.0
+    } else {
+        tracking
+    }
+}
+
+/// Like [`shape_face`], with extra letter spacing. Bengali text is never spaced.
+pub fn shape_tracked(text: &str, px: f32, face: Face, tracking: f32) -> Option<TextLayout> {
+    let mut layout = shape_face(text, px, face)?;
+    let tracking = effective_tracking(text, tracking);
+    if tracking != 0.0 {
+        for (i, glyph) in layout.glyphs.iter_mut().enumerate() {
+            glyph.x += tracking * i as f32;
+        }
+        layout.advance += tracking * layout.glyphs.len().saturating_sub(1) as f32;
+    }
+    Some(layout)
+}
+
+/// Width of text drawn with a given face and tracking, without copying glyphs.
 pub fn measure_tracked(text: &str, px: f32, face: Face, tracking: f32) -> f32 {
-    shape_tracked(text, px, face, tracking)
-        .map(|l| l.advance)
+    shared_layout(text, px, face)
+        .map(|l| {
+            let tracking = effective_tracking(text, tracking);
+            if tracking == 0.0 {
+                l.advance
+            } else {
+                l.advance + tracking * l.glyphs.len().saturating_sub(1) as f32
+            }
+        })
         .unwrap_or_else(|| text.chars().count() as f32 * (px * 0.55 + tracking))
 }
 
+/// The public owned result remains compatible with callers that edit glyphs.
 pub fn shape_face(text: &str, px: f32, face: Face) -> Option<TextLayout> {
-    let key = (text.to_string(), px.to_bits(), face);
-    if let Some(hit) = LAYOUT_CACHE.with_borrow(|c| c.get(&key).cloned()) {
-        return Some(hit);
-    }
-    let layout = shape_uncached(text, px, face)?;
-    LAYOUT_CACHE.with_borrow_mut(|c| {
-        if c.len() >= LAYOUT_CACHE_LIMIT {
-            c.clear();
-        }
-        c.insert(key, layout.clone());
-    });
-    Some(layout)
+    shared_layout(text, px, face).map(|layout| (*layout).clone())
 }
 
 fn shape_uncached(text: &str, px: f32, face: Face) -> Option<TextLayout> {
     let set = fonts();
     let primary = set.primary(face)?;
     let mut layout = TextLayout {
-        glyphs: Vec::with_capacity(text.len()),
+        glyphs: Vec::with_capacity(text.chars().count()),
         advance: 0.0,
         cap_height: set.fonts[primary].cap_height_em * px,
     };
@@ -429,7 +482,7 @@ pub fn measure(text: &str, px: f32, strong: bool) -> f32 {
 
 /// Measures with an explicit typeface role.
 pub fn measure_face(text: &str, px: f32, face: Face) -> f32 {
-    shape_face(text, px, face)
+    shared_layout(text, px, face)
         .map(|l| l.advance)
         .unwrap_or_else(|| text.chars().count() as f32 * px * 0.55)
 }
@@ -493,7 +546,12 @@ pub fn rasterize_glyph(key: GlyphKey) -> Option<Mask> {
     if width == 0 || height == 0 {
         return None;
     }
-    let mut data = vec![0u8; (width * height) as usize];
+    let len = (width as usize).checked_mul(height as usize)?;
+    // UI glyphs are bounded to a practical raster size before allocation.
+    if width > 4096 || height > 4096 || len > 4 * 1024 * 1024 {
+        return None;
+    }
+    let mut data = vec![0u8; len];
     outlined.draw(|x, y, c| {
         if x < width && y < height {
             data[(y * width + x) as usize] = (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
@@ -508,40 +566,156 @@ pub fn rasterize_glyph(key: GlyphKey) -> Option<Mask> {
     })
 }
 
+/// Bounded shared cache for raster masks, including negative cache entries.
+/// Bulk reset keeps bookkeeping compact and avoids a per-entry linked list.
+pub(crate) struct MaskCache<K> {
+    map: HashMap<K, Option<Arc<Mask>>>,
+    bytes: usize,
+}
+
+impl<K> Default for MaskCache<K> {
+    fn default() -> Self {
+        Self {
+            map: HashMap::new(),
+            bytes: 0,
+        }
+    }
+}
+
+impl<K: Eq + std::hash::Hash> MaskCache<K> {
+    const MAX_BYTES: usize = 8 * 1024 * 1024;
+    const MAX_ENTRIES: usize = 4096;
+
+    pub(crate) fn get(&self, key: &K) -> Option<&Option<Arc<Mask>>> {
+        self.map.get(key)
+    }
+    pub(crate) fn insert(&mut self, key: K, mask: Option<Arc<Mask>>) {
+        let size = mask.as_ref().map_or(0, |m| m.data.capacity());
+        if size > Self::MAX_BYTES {
+            return;
+        }
+        if let Some(old) = self.map.remove(&key) {
+            self.bytes -= old.as_ref().map_or(0, |m| m.data.capacity());
+        }
+        if self.map.len() >= Self::MAX_ENTRIES || self.bytes > Self::MAX_BYTES - size {
+            self.clear();
+        }
+        self.bytes += size;
+        self.map.insert(key, mask);
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.map.len()
+    }
+    pub(crate) fn clear(&mut self) {
+        self.map.clear();
+        self.bytes = 0;
+    }
+}
+
 /// Memoizing glyph rasterizer used by the CPU backend (the GPU backend caches in its atlas).
 #[derive(Default)]
 pub struct GlyphCache {
-    map: HashMap<GlyphKey, Option<Arc<Mask>>>,
+    masks: MaskCache<GlyphKey>,
 }
 
 impl GlyphCache {
     pub fn new() -> Self {
         Self::default()
     }
-
     pub fn get(&mut self, key: GlyphKey) -> Option<Arc<Mask>> {
-        self.map
-            .entry(key)
-            .or_insert_with(|| rasterize_glyph(key).map(Arc::new))
-            .clone()
+        if let Some(hit) = self.masks.get(&key) {
+            return hit.clone();
+        }
+        let mask = rasterize_glyph(key).map(Arc::new);
+        self.masks.insert(key, mask.clone());
+        mask
     }
-
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.masks.len()
     }
-
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.len() == 0
     }
-
     pub fn clear(&mut self) {
-        self.map.clear();
+        self.masks.clear();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mask_cache_bounds_negative_entries_and_payload() {
+        let mut cache = MaskCache::<u32>::default();
+        for key in 0..4097 {
+            cache.insert(key, None);
+        }
+        assert_eq!(cache.len(), 1);
+        let mask = Arc::new(Mask {
+            width: 2048,
+            height: 2048,
+            left: 0,
+            top: 0,
+            data: vec![0; 4 * 1024 * 1024],
+        });
+        cache.insert(5000, Some(mask.clone()));
+        cache.insert(5001, Some(mask.clone()));
+        assert_eq!(cache.bytes, 8 * 1024 * 1024);
+        cache.insert(5002, Some(mask.clone()));
+        assert_eq!(cache.len(), 1);
+        assert!(Arc::ptr_eq(
+            cache.get(&5002).unwrap().as_ref().unwrap(),
+            &mask
+        ));
+        cache.clear();
+        assert_eq!(cache.bytes, 0);
+    }
+
+    #[test]
+    fn shared_cache_reuses_glyphs_and_separates_styles() {
+        let a = shared_layout("Cache বাংলা", 14.0, Face::Regular).unwrap();
+        let b = shared_layout("Cache বাংলা", 14.0, Face::Regular).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        let c = shared_layout("Cache বাংলা", 15.0, Face::Regular).unwrap();
+        assert!(!Arc::ptr_eq(&a, &c));
+        let d = shared_layout("Cache বাংলা", 14.0, Face::Bold).unwrap();
+        assert!(!Arc::ptr_eq(&a, &d));
+        let mut owned = shape_face("Cache বাংলা", 14.0, Face::Regular).unwrap();
+        owned.glyphs.clear();
+        assert!(!b.glyphs.is_empty());
+    }
+
+    #[test]
+    fn cache_budget_rejects_oversized_payloads_and_evicts() {
+        let mut cache = LayoutCache::default();
+        let style = (14.0_f32.to_bits(), Face::Regular);
+        let layout = Arc::new(TextLayout::default());
+        let oversized = "x".repeat(LAYOUT_CACHE_BYTES + 1);
+        cache.insert(&oversized, style, Arc::clone(&layout));
+        assert_eq!(cache.entries, 0);
+        let near_limit = "x".repeat(LAYOUT_CACHE_BYTES);
+        cache.insert(&near_limit, style, Arc::clone(&layout));
+        assert_eq!(cache.bytes, LAYOUT_CACHE_BYTES);
+        cache.insert("next", style, Arc::clone(&layout));
+        assert_eq!(cache.entries, 1);
+        assert_eq!(cache.bytes, 4);
+        assert!(cache.get(&near_limit, style).is_none());
+        assert!(Arc::ptr_eq(&cache.get("next", style).unwrap(), &layout));
+    }
+
+    #[test]
+    fn tracked_measurement_matches_owned_shaping() {
+        for sample in ["Hello", "বাংলা", "Mixed বাংলা", ""] {
+            for tracking in [0.0, 1.5, -0.25] {
+                let owned = shape_tracked(sample, 14.0, Face::Regular, tracking).unwrap();
+                assert_eq!(
+                    measure_tracked(sample, 14.0, Face::Regular, tracking),
+                    owned.advance
+                );
+            }
+        }
+    }
 
     #[test]
     fn fit_adds_ellipsis_only_when_text_overflows() {

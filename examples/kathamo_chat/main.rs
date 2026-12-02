@@ -14,7 +14,7 @@
 //!   animated streaming typewriter indicator.
 //! - Bottom message composer with rounded card geometry, dual-stroke focus
 //!   border, Send/Stop button toggle, and demo attachment trigger.
-//! - Collapsible right-side Code & Artifact Preview panel (ChatGPT Canvas & Claude Artifacts style).
+//! - Collapsible right-side code and document preview panel.
 //! - 100% deterministic local mock state with 4 pre-populated conversations.
 //! - Zero external AI dependencies or network requests.
 

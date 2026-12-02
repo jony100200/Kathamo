@@ -1,24 +1,23 @@
-# Kathamo (কাঠামো) — Agent & Developer Architecture Guide
+# Kathamo developer reference
 
-> **Public framework reference for Rust developers and AI coding agents.**
-> Maintained by **Kalponic Studio**. Distributed under the **MIT License**.
+> Public APIs, reusable controls and application integration. Start with the [first application tutorial](docs/GETTING_STARTED.md).
 
 ---
 
 ## 1. What is Kathamo?
 
-**Kathamo (কাঠামো)** is a lightweight, commercial-grade, native Rust UI framework developed by Kalponic Studio. It is engineered specifically for desktop workstation applications (such as **Ojon**, **Cholpo**, and **Chobi**) that must run side-by-side with heavy local AI workloads (LLMs, VLMs, Diffusion models) on 1080p and 1440p displays.
+**Kathamo (কাঠামো)** is a lightweight, native Rust UI framework developed by Kalponic Studio. It provides native interfaces for desktop tools, creative workspaces and local AI applications.
 
 ### The Three Core Rules
 1. **Efficient Frame Work**: Reuse buffers and cached resources where possible. Avoid unnecessary per-frame allocations, and measure hotspots before claiming allocation-free rendering.
 2. **Keep the UI Responsive**: Run expensive operations on workers, report their state via `TaskController` or app-owned channels, and measure frame times on the target machine. No universal frame-rate guarantee is implied.
-3. **Declarative Layout Ergonomics**: Agents must describe layouts via high-level nested closures (`ui.horizontal`, `ui.columns`, `ui.glass_card`, `ui.model_card`), never manually calculating raw pixel bounding boxes.
+3. **Declarative Layout Ergonomics**: Prefer shared layout primitives (`ui.horizontal`, `ui.columns`, `ui.glass_card`, `ui.model_card`) so rendering and hit-testing agree. Custom editor geometry is supported.
 
 ---
 
-## 2. Design System & Aesthetics (Linear & Raycast Standards)
+## 2. Design System & Aesthetics
 
-Kathamo follows modern visual luxury guidelines inspired by Linear, Raycast, and Apple HIG:
+Kathamo uses a restrained workstation design system with consistent spacing, contrast and surface depth:
 
 ### Surface Depth Ladder (No Pure Blacks)
 | Layer | Hex | Palette Property | Purpose |
@@ -28,14 +27,14 @@ Kathamo follows modern visual luxury guidelines inspired by Linear, Raycast, and
 | **Elevated** | `#1B2231` | `palette.elevated` | Hovered cards, active tabs, buttons |
 | **Elevated High**| `#242D41` | `palette.elevated_high` | Modals, floating dropdowns, popovers |
 
-### Dual-Stroke Specular Elevation
-Cards and active controls feature a **1px hairline top specular highlight** (`rgba(255, 255, 255, 0.08)`) combined with a **1px border** (`palette.border`). This simulates physical studio lighting without expensive multi-pass blurred drop shadows.
+### Surface borders and highlights
+Cards and active controls feature a **1px hairline top specular highlight** (`rgba(255, 255, 255, 0.08)`) combined with a **1px border** (`palette.border`). This adds depth without requiring a blurred shadow for every control.
 
 ---
 
 ## 3. The `KathamoUi` Builder API
 
-Applications interact exclusively with `KathamoUi<'a>` (type alias for `KolponaUi<'a>`):
+Applications can use `KathamoUi<'a>` (type alias for `KolponaUi<'a>`):
 
 ```rust
 use ui_core::{Direction, SizeConstraint, Vec2};
@@ -52,7 +51,7 @@ fn render_my_screen(ui: &mut KathamoUi) {
             // trigger action
         }
         row.button_secondary("Cancel");
-        row.status_pill("CUDA 12.4 Active", true);
+        row.status_pill("Ready", true);
     });
 
     ui.separator();
@@ -110,30 +109,30 @@ ui.glass_card(160.0, |card| {
 | **Primary Button** | `ui.button("Start Job")` | Prominent accent CTA button |
 | **Secondary Button** | `ui.button_secondary("Cancel")` | Subtle outline button |
 | **Toolbar Button** | `ui.button_toolbar(StudioIcon::Play)` | Ghost icon button |
-| **Toggle Switch** | `ui.toggle("CUDA Offload", &mut bool)` | iOS/macOS styled pill switch with sliding knob |
+| **Toggle Switch** | `ui.toggle("CUDA Offload", &mut bool)` | Pill switch with sliding knob |
 | **Checkbox** | `ui.checkbox("Snap to Grid", &mut bool)` | Standard studio checkbox |
 | **Text Input** | `ui.text_input(&mut text, "Placeholder...")` | Text input box with focus ring & cursor |
 | **Search Bar** | `ui.search_bar(&mut text, "Search...")` | Text input with embedded vector search icon |
-| **Segmented Tabs** | `ui.tabs(&["GGUF", "AWQ", "EXL2"], &mut idx)` | Linear-style workspace tab switcher |
+| **Segmented Tabs** | `ui.tabs(&["GGUF", "AWQ", "EXL2"], &mut idx)` | Workspace tab switcher |
 | **Dropdown** | `ui.dropdown("Profile", &mut idx, &options)` | Expandable option selector |
 | **Status Pill** | `ui.status_pill("Ready", is_online)` | Pill badge with glowing status dot |
 | **Model Card** | `ui.model_card(name, params, quant, is_sel)` | Selectable list item with badge tags |
 | **Telemetry Stat** | `ui.stat_card("VRAM Pool", "11.8 GB", "74% Free")` | Telemetry metric display card |
 | **Progress Bar** | `ui.progress(0.75)` | Sleek 6px progress indicator |
 | **Drag Scrubber** | `ui.scrubber("Exposure", &mut val, min, max)` | Interactive draggable numeric value scrubber |
-| **Vector Icon** | `ui.icon(StudioIcon::Sparkles)` | Cached zero-allocation Tabler SVG icon |
+| **Vector Icon** | `ui.icon(StudioIcon::Sparkles)` | Cached SVG icon |
 
 ---
 
 ## 6. Real-World Application Blueprints
 
-### Blueprint A: AI Quantization Workstation (The Ojon Pattern)
+### Blueprint A: Model workstation
 ```rust
 pub fn render_quantization_screen(ui: &mut KathamoUi, state: &mut WorkstationState) {
     // 1. Top Telemetry Bar
     ui.horizontal(72.0, |top| {
-        top.stat_card("PRIMARY VRAM", "11.8 / 16.0 GB", "74% Active");
-        top.stat_card("SECONDARY POOL", "24.0 GB", "Intel Arc B60");
+        top.stat_card("PRIMARY VRAM", "8 / 16 GB", "50% Active");
+        top.stat_card("SECONDARY POOL", "Available", "Compute");
         top.stat_card("SYSTEM MEMORY", "21.4 / 32.0 GB", "DMA Buffering");
     });
     
@@ -171,7 +170,7 @@ pub fn render_quantization_screen(ui: &mut KathamoUi, state: &mut WorkstationSta
 }
 ```
 
-### Blueprint B: Background Concurrency (Zero UI Freezes)
+### Blueprint B: Background Concurrency
 ```rust
 use ui_core::{TaskController, TaskId};
 
@@ -194,28 +193,16 @@ ui.stat_card(&receipt.name, &format!("{:.0}%", receipt.status.progress() * 100.0
 
 ---
 
-## 7. Verification & Benchmarking Workflow
+## 7. Rendering and application resources
 
-When an agent writes or modifies Kathamo code:
+### Resource-aware applications
 
-1. **Syntax & Type Check**:
-   ```bash
-   cargo check --workspace
-   ```
-2. **Unit & Regression Suite**:
-   ```bash
-   cargo test --workspace
-   ```
-3. **Automated Headless Stress Benchmark (1000 frames @ 1440x900)**:
-   ```bash
-   cargo run --release -j 2 -p ui-lab -- --benchmark
-   ```
-   - Performance Gate: `p95 <= 16.7 ms` (target: ~2.5 ms, 0 stalls).
-   - Generates visual QA screenshots in the artifacts directory (`ui_lab_frame.ppm`, `ojon_workstation_frame.ppm`).
+Use `RenderingProfile` to budget optional UI resources; the application retains control of its own compute resources. A host monitor can pass monotonically sequenced `ResourceSample` values to `GpuBackend::observe_resource_sample` in `KathamoApp::prepare_gpu`. Repeated samples do not count toward recovery, and protected image resources are never silently evicted. Use one adaptive policy per renderer and reset it when the monitor session restarts.
 
----
+For hardware qualification, set `WGPU_BACKEND` and optionally `KATHAMO_GPU_ADAPTER` (a unique case-insensitive adapter-name substring). Set `KATHAMO_GPU_REQUIRED=1` for GPU regression tests to fail rather than skip if the requested hardware is unavailable. For ordinary use, the renderer prefers a low-power adapter automatically.
 
-### Visual check (do this for every UI change)
+
+### Interface preview and interaction
 
 1. `KATHAMO_SNAPSHOT=<file>.png` + run the example: renders one GPU frame headless and exits.
 2. Look at the PNG; fix overlap, clipping and alignment; re-shoot.
@@ -229,7 +216,7 @@ When an agent writes or modifies Kathamo code:
 
 ## 8. High-Level Kathamo SDK (`kathamo` Crate)
 
-The `kathamo` crate provides a unified, production-grade SDK for composing complex desktop applications without directly assembling low-level draw calls or manual coordinate geometry.
+The `kathamo` crate provides a unified SDK for composing complex desktop applications without directly assembling low-level draw calls or manual coordinate geometry.
 
 ### Single-Import Master Prelude
 Applications and agents import everything via one canonical line:
@@ -419,10 +406,10 @@ The README is the introduction; this section holds the hands-on detail.
 Kathamo/
 ├── core/       ← Layout math, anchors, docking tree, modifiers, task signals
 ├── platform/   ← winit window lifecycle, DPI scaling, multi-touch/mouse, AccessKit
-├── render/     ← wgpu hardware swapchain, infallible softbuffer CPU safe mode
-├── themes/     ← Fluent 2 scale, Studio Graphite tokens, bilingual Bengali labels
+├── render/     ← wgpu hardware swapchain, softbuffer CPU fallback
+├── themes/     ← Typography and theme tokens, bilingual Bengali labels
 ├── text/       ← HarfBuzz/rustybuzz shaping, FontRegistry, lazy fallback fonts
-├── widgets/    ← Commercial studio controls, Tabler vector atlas, KolponaUi builder
+├── widgets/    ← Reusable studio controls, Tabler vector atlas, KolponaUi builder
 ├── testkit/    ← Frame timer, p95 benchmark recorder, offscreen pixel testing
 ├── sdk/        ← Public KathamoApp, native windows, editor workspaces and UI API
 └── lab/        ← Interactive UI test harness and benchmark runner (ui-lab)
@@ -479,15 +466,11 @@ The Designer exports layouts, state/action IDs and responsive placement metadata
 cargo run -p kathamo --example interactive_ui
 cargo run -p kathamo --example interactive_ui -- --native
 
-# Verify all crate examples and tests after pulling
-cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo test --workspace
 ```
 
 `GraphDocument` saves and validates node positions, typed ports and links, groups, cycles and duplicate sockets. Its guided card renderer and the existing advanced `NodeEditor` use identical node IDs; application execution remains external to the framework. The framework also includes layout grid/wrap solvers, IME-aware input, event binding and a streaming-chat presentation widget.
 
-**Verification:** these latest integrations require local Rust compilation and native interaction review. Rendering a widget does not prove application-specific functionality, and the lightweight Markdown widget is not a complete rich-text editor.
+The Markdown widget is a lightweight display component, not a complete rich-text editor. Application-specific functionality must be supplied by the application.
 
 ---
 
@@ -507,19 +490,13 @@ cargo run -p ui-lab
 
 ---
 
-### Performance and verification
+### Renderer configuration
 
-Framework performance depends on the application, graphics backend, display and machine. When performance matters, measure native frame time, idle CPU, memory and GPU selection on the target hardware. `ui-lab` exposes a local benchmark runner:
-
-```bash
-cargo run --release -p ui-lab -- --benchmark
-```
-
-These results are local measurements; they are not universal throughput or memory guarantees.
+Choose rendering settings for the hardware and workload of your application.
 
 #### GPU selection
 
-Kathamo asks for the **low-power (integrated) GPU** first, so its UI does not occupy the discrete GPU or its VRAM. Apps that render heavy 3D in their viewport can opt into the discrete GPU:
+Kathamo prefers a low-power GPU by default. This is an adapter preference, not a guarantee about available VRAM or which adapter is selected. Applications can request a high-performance adapter:
 
 ```bash
 WGPU_POWER_PREF=high cargo run -p kathamo --example kathamo_forge
@@ -533,11 +510,9 @@ A real wgpu 3D scene (depth buffer, 4x MSAA, lit meshes, emissive orbs, grid flo
 cargo run --release -p kathamo --example glass_viewport
 ```
 
-Measured on an integrated GPU at 1920x974: 16.7 ms per frame (vsync-locked 60 fps), 0 MB on the discrete GPU, about 26-43 % of one CPU core while animating.
-
 #### Headless screenshots
 
-Any app started with `run_native` writes one GPU-rendered frame to a PNG and exits when `KATHAMO_SNAPSHOT` is set. No desktop session is needed, and motion is settled first so images are deterministic:
+Supported applications can render a PNG and exit when `KATHAMO_SNAPSHOT` is set. This is useful for inspecting a layout without manual screenshots:
 
 ```bash
 KATHAMO_SNAPSHOT=forge.png cargo run --release -p kathamo --example kathamo_forge
@@ -568,22 +543,13 @@ cargo run -p kathamo --example kolpona_shell -- --native
 cargo run -p kathamo --example kolpona_shell
 ```
 
-## 10. UI Craft Playbook
+## 10. Interface design guidelines
 
-How to make a Kathamo screen look and feel professional, and prove it. Each `### Craft:` section stands alone, so an agent can load only the one it needs.
+Practical guidance for building consistent and usable interfaces.
 
-### Craft: loop
+### Reviewing an interface
 
-Never call a UI done from code alone. Work in this loop:
-
-1. **Measure first.** Run the app; record RAM, discrete-GPU VRAM and idle CPU (10 s, no input). Numbers beat impressions.
-2. **Look.** `KATHAMO_SNAPSHOT=shot.png` + run the app writes one GPU frame and exits. Open the PNG.
-3. **Critique like a user.** List what is wrong: overlap, clipping, misalignment, binary state flips, placeholders, missing glyph boxes, duplicated headers.
-4. **Fix the framework, not the screen,** when the cause is shared (a widget, a component, the renderer).
-5. **Re-shoot and compare.** Every fix gets a new snapshot.
-6. **Verify live** for motion: sample real screen pixels over time; a spring shows intermediate colours, a flip does not.
-7. **Measure again.** A visual win that costs idle CPU or VRAM is not a win.
-8. **Report only measured claims.** Remove any sentence you did not measure.
+Preview the screen, check alignment and interaction, and correct shared component issues where appropriate. Review live motion and input on the target hardware.
 
 ### Craft: layout
 
@@ -601,10 +567,10 @@ Never call a UI done from code alone. Work in this loop:
 
 ### Craft: motion
 
-- Every hover, press, toggle, selection and slide is a spring: `motion::animate_bool(motion::rect_key("kind", rect), on, motion::HOVER)` returns 0..1; blend with `Color::lerp`. Positions use `motion::animate(key, target, motion::SLIDE)`.
+- For animated hover, press, toggle and selection states, use: `motion::animate_bool(motion::rect_key("kind", rect), on, motion::HOVER)` returns 0..1; blend with `Color::lerp`. Positions use `motion::animate(key, target, motion::SLIDE)`.
 - Enter transitions use `motion::animate_from(key, 0.0, 1.0, ..)`.
 - Never count frames for timers: idle apps draw no frames. Use `Instant` plus `motion::wake_at(deadline)`.
-- `wants_continuous_redraw` is `true` only while something genuinely plays (a 3D view rotating, a simulation running). The runner redraws while springs move and then sleeps at 0 % CPU.
+- `wants_continuous_redraw` is `true` only while something genuinely plays (a 3D view rotating, a simulation running). The runner redraws while springs move and can sleep when no updates are needed.
 
 ### Craft: depth
 
@@ -619,16 +585,16 @@ Every interactive control shows: rest, hover (spring), pressed, focused (animate
 
 ### Craft: honesty
 
-- No fake data on screen: no "[Thumb]" placeholders, invented metrics or simulated agents. Without a preview, show a file-type icon. Unknown values say so.
+- Use real data in applications; clearly label illustrative data in demonstrations. Without a preview, show a file-type icon. Unknown values say so.
 - Stats shown in a UI are measured at runtime (frame time, triangle counts, real memory of real buffers).
-- Machine details (GPU names, paths) appear only at runtime, never in code, docs or public screenshots.
+- Keep private paths and personal data out of public examples.
 
 ### Craft: performance
 
-- The UI prefers the integrated GPU; heavy 3D opts into the discrete GPU with `WGPU_POWER_PREF=high`.
-- Shaped text is cached per frame; do not re-shape in tight loops yourself.
-- Glass costs about 1.3 frames of VRAM only while a backdrop is on screen.
-- After any visual change, re-measure idle CPU after a hover sweep: it must return to 0 %.
+- The UI prefers a low-power adapter; use `WGPU_POWER_PREF=high` when appropriate or select a specific compatible adapter.
+- Reuse cached text layouts; avoid repeated shaping in tight loops.
+- Backdrop blur uses additional textures; choose a resource budget suited to your workload.
+- After interaction, check that unnecessary redraws stop.
 
 ### Craft: viewport
 
@@ -698,7 +664,7 @@ Answer every question about a fresh snapshot (`KATHAMO_SNAPSHOT`) before calling
 7. Do empty, loading and error states exist and say what to do?
 8. Do floating surfaces avoid covering toolbars and status bars?
 9. Does the text pass contrast in both themes?
-10. After a hover sweep, does idle CPU return to 0 %, and is the discrete GPU still free?
+10. After interaction, do unnecessary redraws stop and does resource use remain appropriate?
 
 ### Craft: screen
 

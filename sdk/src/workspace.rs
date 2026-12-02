@@ -1694,7 +1694,14 @@ mod tests {
             fn title(&self) -> &str {
                 "plain"
             }
-            fn render(&mut self, _: &mut CommandBuffer, _: Rect, _: &PointerState, _: &ThemePalette) {}
+            fn render(
+                &mut self,
+                _: &mut CommandBuffer,
+                _: Rect,
+                _: &PointerState,
+                _: &ThemePalette,
+            ) {
+            }
             fn handle_mouse_down(
                 &mut self,
                 _: Vec2,

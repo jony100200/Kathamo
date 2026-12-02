@@ -38,8 +38,22 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(Vec2::new(x, y), Vec2::new(w.max(1.0), h.max(1.0)))
 }
 
-fn text(buf: &mut CommandBuffer, value: &str, x: f32, y: f32, size: f32, color: Color, strong: bool) {
-    buf.push(DrawCommand::Text { text: value.to_owned(), pos: Vec2::new(x, y), size, color, strong });
+fn text(
+    buf: &mut CommandBuffer,
+    value: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    color: Color,
+    strong: bool,
+) {
+    buf.push(DrawCommand::Text {
+        text: value.to_owned(),
+        pos: Vec2::new(x, y),
+        size,
+        color,
+        strong,
+    });
 }
 
 fn card(buf: &mut CommandBuffer, r: Rect, top: Color, bottom: Color, edge: Color, radius: f32) {
@@ -72,7 +86,12 @@ impl Layout {
         let slider = rect(x, y0 + 316.0, w, 60.0);
         let top = y0 + 392.0;
         let list = rect(x, top, w, (bounds.max.y - top - pad).max(ROW_H));
-        Self { button, switch, slider, list }
+        Self {
+            button,
+            switch,
+            slider,
+            list,
+        }
     }
 }
 
@@ -111,20 +130,63 @@ impl KathamoApp for MobileDemo {
 
         let (x, y) = (bounds.min.x + 16.0, bounds.min.y);
         text(buf, "Kathamo", x, y + 20.0, 30.0, p.text, true);
-        text(buf, "Native Rust UI, running on this device", x, y + 62.0, 13.0, p.text_muted, false);
-        text(buf, "কথামো: বাংলা লেখা ঠিকঠাক দেখাচ্ছে", x, y + 86.0, 15.0, p.accent, false);
+        text(
+            buf,
+            "Native Rust UI, running on this device",
+            x,
+            y + 62.0,
+            13.0,
+            p.text_muted,
+            false,
+        );
+        text(
+            buf,
+            "কথামো: বাংলা লেখা ঠিকঠাক দেখাচ্ছে",
+            x,
+            y + 86.0,
+            15.0,
+            p.accent,
+            false,
+        );
         text(buf, &self.renderer, x, y + 116.0, 11.0, p.text_muted, false);
         let info = format!("{pw} x {ph} px, scale {scale:.2}, safe inset top {inset_top:.0}");
         text(buf, &info, x, y + 136.0, 11.0, p.text_muted, false);
 
         let b = l.button;
-        card(buf, b, p.accent, p.accent.with_alpha(200), p.accent_hover, 16.0);
-        let label = format!("Tapped {} time{}", self.taps, if self.taps == 1 { "" } else { "s" });
-        text(buf, &label, b.min.x + 20.0, b.min.y + 20.0, 18.0, p.canvas, true);
+        card(
+            buf,
+            b,
+            p.accent,
+            p.accent.with_alpha(200),
+            p.accent_hover,
+            16.0,
+        );
+        let label = format!(
+            "Tapped {} time{}",
+            self.taps,
+            if self.taps == 1 { "" } else { "s" }
+        );
+        text(
+            buf,
+            &label,
+            b.min.x + 20.0,
+            b.min.y + 20.0,
+            18.0,
+            p.canvas,
+            true,
+        );
 
         let s = l.switch;
         card(buf, s, p.elevated, p.surface, p.border, 14.0);
-        text(buf, "Switch", s.min.x + 16.0, s.min.y + 16.0, 15.0, p.text, false);
+        text(
+            buf,
+            "Switch",
+            s.min.x + 16.0,
+            s.min.y + 16.0,
+            15.0,
+            p.text,
+            false,
+        );
         let knob_track = rect(s.max.x - 70.0, s.min.y + 12.0, 54.0, 28.0);
         let on = self.switch_on;
         buf.push(DrawCommand::Rect {
@@ -133,7 +195,11 @@ impl KathamoApp for MobileDemo {
             radius: CornerRadius::same(14.0),
             stroke: Stroke::new(0.0, p.border),
         });
-        let kx = if on { knob_track.max.x - 26.0 } else { knob_track.min.x + 2.0 };
+        let kx = if on {
+            knob_track.max.x - 26.0
+        } else {
+            knob_track.min.x + 2.0
+        };
         buf.push(DrawCommand::Rect {
             rect: rect(kx, knob_track.min.y + 2.0, 24.0, 24.0),
             fill: p.text,
@@ -143,11 +209,29 @@ impl KathamoApp for MobileDemo {
 
         let sl = l.slider;
         card(buf, sl, p.elevated, p.surface, p.border, 14.0);
-        text(buf, &format!("Level {:.0}%", self.level * 100.0), sl.min.x + 16.0, sl.min.y + 8.0, 13.0, p.text, false);
+        text(
+            buf,
+            &format!("Level {:.0}%", self.level * 100.0),
+            sl.min.x + 16.0,
+            sl.min.y + 8.0,
+            13.0,
+            p.text,
+            false,
+        );
         let track = rect(sl.min.x + 16.0, sl.min.y + 38.0, sl.width() - 32.0, 6.0);
-        buf.push(DrawCommand::Rect { rect: track, fill: p.border, radius: CornerRadius::same(3.0), stroke: Stroke::new(0.0, p.border) });
+        buf.push(DrawCommand::Rect {
+            rect: track,
+            fill: p.border,
+            radius: CornerRadius::same(3.0),
+            stroke: Stroke::new(0.0, p.border),
+        });
         let fill_w = track.width() * self.level;
-        buf.push(DrawCommand::Rect { rect: rect(track.min.x, track.min.y, fill_w, 6.0), fill: p.accent, radius: CornerRadius::same(3.0), stroke: Stroke::new(0.0, p.border) });
+        buf.push(DrawCommand::Rect {
+            rect: rect(track.min.x, track.min.y, fill_w, 6.0),
+            fill: p.accent,
+            radius: CornerRadius::same(3.0),
+            stroke: Stroke::new(0.0, p.border),
+        });
         buf.push(DrawCommand::Rect {
             rect: rect(track.min.x + fill_w - 11.0, track.min.y - 8.0, 22.0, 22.0),
             fill: p.text,
@@ -170,8 +254,24 @@ impl KathamoApp for MobileDemo {
                     stroke: Stroke::new(1.0, p.border.with_alpha(120)),
                 });
             }
-            text(buf, &format!("Row {:02}", i + 1), list.min.x + 16.0, y + 12.0, 15.0, p.text, true);
-            text(buf, "Drag with one finger to scroll", list.min.x + 16.0, y + 33.0, 11.0, p.text_muted, false);
+            text(
+                buf,
+                &format!("Row {:02}", i + 1),
+                list.min.x + 16.0,
+                y + 12.0,
+                15.0,
+                p.text,
+                true,
+            );
+            text(
+                buf,
+                "Drag with one finger to scroll",
+                list.min.x + 16.0,
+                y + 33.0,
+                11.0,
+                p.text_muted,
+                false,
+            );
         }
         buf.push(DrawCommand::ClipPop);
     }
@@ -239,7 +339,10 @@ mod tests {
         assert_eq!(r.app.taps, 2);
         r.click_at(l.switch.center(), PointerButton::Primary);
         assert!(!r.app.switch_on);
-        r.click_at(Vec2::new(l.slider.max.x - 16.0, l.slider.center().y), PointerButton::Primary);
+        r.click_at(
+            Vec2::new(l.slider.max.x - 16.0, l.slider.center().y),
+            PointerButton::Primary,
+        );
         assert!((r.app.level - 1.0).abs() < 1e-3);
     }
 
@@ -254,7 +357,10 @@ mod tests {
         app.handle_scroll(Vec2::new(0.0, 50.0), inside, &mut ctx);
         assert_eq!(app.scroll, 0.0);
         app.handle_scroll(Vec2::new(0.0, -10_000.0), inside, &mut ctx);
-        assert_eq!(app.scroll, MobileDemo::max_scroll(Layout::of(ctx.safe_bounds()).list));
+        assert_eq!(
+            app.scroll,
+            MobileDemo::max_scroll(Layout::of(ctx.safe_bounds()).list)
+        );
     }
 
     #[test]

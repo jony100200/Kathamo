@@ -377,6 +377,11 @@ pub trait KathamoApp: 'static {
 
     /// Optional zero-copy GPU viewport registration and rendering hook.
     /// `GpuBackend::register_external_view` accepts same-device wgpu texture views.
+    /// Applications may also read `resource_stats`, apply a rendering profile, or
+    /// feed a sequenced authoritative monitor sample to `observe_resource_sample` here.
+    /// A host can retain the latest sample; duplicate sequence numbers are ignored.
+    /// Do not poll a monitor during rendering. Cached image
+    /// uploads are disposable; check `contains_image` before reusing their IDs.
     fn prepare_gpu(&mut self, _gpu: &mut GpuBackend) {}
 
     /// Enable this for animation or other actively updating views.
@@ -508,7 +513,7 @@ impl<A: KathamoApp> HeadlessAppRunner<A> {
         let mut cpu = CpuBackend::new();
         cpu.set_scale_factor(self.ctx.scale);
         for (id, image) in &self.ctx.images {
-            cpu.upload_rgba8_image(*id, image.width, image.height, &image.rgba)?;
+            cpu.upload_shared_rgba8_image(*id, image.width, image.height, image.rgba.clone())?;
         }
         cpu.begin_frame(width, height, self.ctx.theme.canvas);
         cpu.submit(&self.ctx.cmd_buf);
@@ -522,7 +527,7 @@ impl<A: KathamoApp> HeadlessAppRunner<A> {
         self.ctx.frame_count += 1;
         self.app.update(&mut self.ctx);
         self.ctx.pointer.step_frame();
-        self.ctx.cmd_buf.commands().len()
+        self.ctx.cmd_buf.len()
     }
 }
 

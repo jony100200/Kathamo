@@ -10,7 +10,7 @@
 
 use crate::backend::{BackendKind, RenderBackend, RenderStats};
 use crate::command::{CommandBuffer, DrawCommand};
-use crate::shapes::{flatten_cubic, max_radius, scale_radius, sd_round_box, segment_distance};
+use crate::shapes::{cubic_points, max_radius, scale_radius, sd_round_box, segment_distance};
 use crate::text::{self, Face, GlyphCache, GlyphKey, Mask};
 use crate::vector::{IconKey, IconRasterCache};
 use std::collections::HashMap;
@@ -62,6 +62,17 @@ impl CpuBackend {
         height: u32,
         rgba: &[u8],
     ) -> Result<(), String> {
+        self.upload_shared_rgba8_image(id, width, height, Arc::from(rgba))
+    }
+
+    /// Share an existing immutable pixel allocation with the application.
+    pub fn upload_shared_rgba8_image(
+        &mut self,
+        id: u64,
+        width: u32,
+        height: u32,
+        rgba: Arc<[u8]>,
+    ) -> Result<(), String> {
         if width == 0
             || height == 0
             || (width as usize)
@@ -76,10 +87,14 @@ impl CpuBackend {
             CpuImage {
                 width,
                 height,
-                rgba: Arc::from(rgba),
+                rgba,
             },
         );
         Ok(())
+    }
+
+    pub fn contains_image(&self, id: u64) -> bool {
+        self.images.contains_key(&id)
     }
 
     pub fn remove_image(&mut self, id: u64) {
@@ -119,7 +134,7 @@ impl CpuBackend {
                 let v = (uv.min.y + (y as f32 - y0 as f32 + 0.5) / h * uv.height()).clamp(0.0, 1.0);
                 let ix = ((u * image_width as f32) as u32).min(image_width - 1);
                 let iy = ((v * image_height as f32) as u32).min(image_height - 1);
-                let at = ((iy * image_width + ix) * 4) as usize;
+                let at = (iy as usize * image_width as usize + ix as usize) * 4;
                 let (r, g, b, a) = (rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]);
                 let color = Color::rgba(
                     (r as u16 * tint.r as u16 / 255) as u8,
@@ -439,16 +454,22 @@ impl CpuBackend {
     ) {
         let s = self.scale;
         let px = size * s;
-        let Some(layout) = text::shape_tracked(text, px, face, tracking * s) else {
+        let Some(layout) = text::shared_layout(text, px, face) else {
             self.draw_bitmap_text(text, pos, size, color, face == Face::Strong);
             return;
         };
         let origin_x = pos.x * s;
         let baseline = (pos.y * s + layout.cap_height).round();
-        for g in &layout.glyphs {
+        let tracking = text::effective_tracking(text, tracking * s);
+        for (index, g) in layout.glyphs.iter().enumerate() {
+            let glyph_x = if tracking == 0.0 {
+                g.x
+            } else {
+                g.x + tracking * index as f32
+            };
             let key = GlyphKey::new(g.font, g.id, px);
             if let Some(mask) = self.glyphs.get(key) {
-                let gx = ((origin_x + g.x).clamp(-100000.0, 100000.0).round() as i32)
+                let gx = ((origin_x + glyph_x).clamp(-100000.0, 100000.0).round() as i32)
                     .saturating_add(mask.left);
                 let gy = ((baseline + g.y).clamp(-100000.0, 100000.0).round() as i32)
                     .saturating_add(mask.top);
@@ -531,7 +552,13 @@ impl RenderBackend for CpuBackend {
 
     fn submit(&mut self, buffer: &CommandBuffer) -> RenderStats {
         let start = Instant::now();
-        for cmd in buffer.commands() {
+        for (cmd, arena_text) in buffer.render_commands() {
+            if !matches!(cmd, DrawCommand::ClipPush { .. } | DrawCommand::ClipPop) {
+                let clip = self.clip();
+                if clip[0] >= clip[2] || clip[1] >= clip[3] {
+                    continue;
+                }
+            }
             match cmd {
                 DrawCommand::Rect {
                     rect,
@@ -572,9 +599,12 @@ impl RenderBackend for CpuBackend {
                     end,
                     stroke,
                 } => {
-                    let pts = flatten_cubic(*start, *ctrl1, *ctrl2, *end);
-                    for w in pts.windows(2) {
-                        self.draw_line(w[0], w[1], stroke.width, stroke.color);
+                    let mut points = cubic_points(*start, *ctrl1, *ctrl2, *end);
+                    if let Some(mut previous) = points.next() {
+                        for point in points {
+                            self.draw_line(previous, point, stroke.width, stroke.color);
+                            previous = point;
+                        }
                     }
                 }
                 DrawCommand::Text {
@@ -583,7 +613,13 @@ impl RenderBackend for CpuBackend {
                     size,
                     color,
                     strong,
-                } => self.draw_text(text, *pos, *size, *color, Face::from_strong(*strong)),
+                } => self.draw_text(
+                    arena_text.unwrap_or(text),
+                    *pos,
+                    *size,
+                    *color,
+                    Face::from_strong(*strong),
+                ),
                 DrawCommand::Backdrop { rect, radius, tint } => {
                     // No frame copy on the CPU path: a near-opaque tinted panel.
                     self.draw_rect(
@@ -660,6 +696,78 @@ mod tests {
 
     fn px(cpu: &CpuBackend, x: u32, y: u32) -> u32 {
         cpu.pixels()[(y * cpu.width() + x) as usize]
+    }
+
+    #[test]
+    fn arena_and_owned_text_render_identical_pixels() {
+        let mut expected = CommandBuffer::new();
+        let mut arena = CommandBuffer::new();
+        arena.set_text_arena(true);
+        for buffer in [&mut expected, &mut arena] {
+            buffer.push_text(
+                "Kathamo বাংলা",
+                Vec2::new(10.0, 10.0),
+                24.0,
+                Color::WHITE,
+                false,
+            );
+            buffer.push(DrawCommand::ClipPush {
+                rect: Rect::from_min_size(Vec2::ZERO, Vec2::new(110.0, 90.0)),
+            });
+            buffer.push_text("Clipped", Vec2::new(90.0, 48.0), 16.0, Color::WHITE, true);
+            buffer.push(DrawCommand::ClipPop);
+        }
+        let mut cpu = CpuBackend::new();
+        cpu.begin_frame(320, 120, Color::BLACK);
+        cpu.submit(&expected);
+        let pixels = cpu.pixels().to_vec();
+        cpu.begin_frame(320, 120, Color::BLACK);
+        cpu.submit(&arena);
+        assert_eq!(pixels, cpu.pixels());
+        assert_eq!(arena.commands(), expected.commands());
+    }
+
+    #[test]
+    fn shared_image_upload_retains_original_pixel_allocation() {
+        let pixels: Arc<[u8]> = Arc::from([255u8; 16]);
+        let mut cpu = CpuBackend::new();
+        cpu.upload_shared_rgba8_image(1, 2, 2, pixels.clone())
+            .unwrap();
+        assert!(Arc::ptr_eq(&pixels, &cpu.images.get(&1).unwrap().rgba));
+        assert!(cpu
+            .upload_shared_rgba8_image(1, 3, 3, pixels.clone())
+            .is_err());
+        assert!(Arc::ptr_eq(&pixels, &cpu.images.get(&1).unwrap().rgba));
+        cpu.remove_image(1);
+        assert!(!cpu.contains_image(1));
+    }
+
+    #[test]
+    fn disjoint_nested_clip_never_draws_and_pop_restores_parent() {
+        let mut cpu = CpuBackend::new();
+        cpu.begin_frame(100, 100, Color::BLACK);
+        let mut buf = CommandBuffer::new();
+        let rect = |x, y, w, h| Rect::from_min_size(Vec2::new(x, y), Vec2::new(w, h));
+        let red = DrawCommand::Rect {
+            rect: rect(0.0, 0.0, 100.0, 100.0),
+            fill: Color::rgb(255, 0, 0),
+            radius: CornerRadius::ZERO,
+            stroke: Stroke::NONE,
+        };
+        buf.push(DrawCommand::ClipPush {
+            rect: rect(0.0, 0.0, 20.0, 20.0),
+        });
+        buf.push(DrawCommand::ClipPush {
+            rect: rect(40.0, 40.0, 20.0, 20.0),
+        });
+        buf.push(red.clone());
+        buf.push(DrawCommand::ClipPop);
+        buf.push(red);
+        buf.push(DrawCommand::ClipPop);
+        cpu.submit(&buf);
+        assert_eq!(px(&cpu, 10, 10), 0xFFFF0000);
+        assert_eq!(px(&cpu, 30, 30), 0xFF000000);
+        assert_eq!(px(&cpu, 50, 50), 0xFF000000);
     }
 
     #[test]

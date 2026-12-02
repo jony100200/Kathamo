@@ -4,14 +4,19 @@
 //! Icons are monochrome stroke icons (`stroke="currentColor"`), so the rendered alpha
 //! channel is used as a coverage mask and tinted with the requested theme colour.
 
-use crate::text::Mask;
+use crate::text::{Mask, MaskCache};
 use resvg::{tiny_skia, usvg};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Parses and rasterizes an SVG document into a `width` x `height` coverage mask.
 pub fn rasterize_svg(tree: &usvg::Tree, width: u32, height: u32) -> Option<Mask> {
-    if width == 0 || height == 0 {
+    if width == 0
+        || height == 0
+        || width > 4096
+        || height > 4096
+        || u64::from(width) * u64::from(height) > 4 * 1024 * 1024
+    {
         return None;
     }
     let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
@@ -48,7 +53,7 @@ pub struct IconKey {
 #[derive(Default)]
 pub struct IconRasterCache {
     trees: HashMap<&'static str, Option<Arc<usvg::Tree>>>,
-    masks: HashMap<IconKey, Option<Arc<Mask>>>,
+    masks: MaskCache<IconKey>,
 }
 
 impl IconRasterCache {
@@ -59,6 +64,9 @@ impl IconRasterCache {
     pub fn get(&mut self, key: IconKey, svg: &'static str) -> Option<Arc<Mask>> {
         if let Some(hit) = self.masks.get(&key) {
             return hit.clone();
+        }
+        if self.trees.len() >= 1024 && !self.trees.contains_key(key.id) {
+            self.trees.clear();
         }
         let tree = self
             .trees

@@ -175,6 +175,16 @@ impl BackdropBlur {
         }
     }
 
+    pub(crate) fn texture_bytes(w: u32, h: u32, bytes_per_pixel: u32) -> u64 {
+        (0..=BLUR_LEVELS).fold(0_u64, |sum, level| {
+            sum.saturating_add(
+                u64::from((w >> level).max(1))
+                    .saturating_mul(u64::from((h >> level).max(1)))
+                    .saturating_mul(u64::from(bytes_per_pixel)),
+            )
+        })
+    }
+
     pub(crate) fn size(&self) -> (u32, u32) {
         self.size
     }

@@ -210,6 +210,55 @@ pub struct DesignDocument {
     next_id: u64,
 }
 
+/// Managed document with a unique change token. The document is immutable
+/// outside edit(), so consumers can avoid re-scanning unchanged geometry.
+pub struct VersionedDesignDocument {
+    document: DesignDocument,
+    token: u64,
+    geometry_edit: Option<(u64, usize)>,
+}
+pub(crate) fn next_change_token() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+impl VersionedDesignDocument {
+    pub fn new(document: DesignDocument) -> Self {
+        Self {
+            document,
+            token: next_change_token(),
+            geometry_edit: None,
+        }
+    }
+    pub fn document(&self) -> &DesignDocument {
+        &self.document
+    }
+    pub fn edit<R>(&mut self, edit: impl FnOnce(&mut DesignDocument) -> R) -> R {
+        self.geometry_edit = None;
+        self.token = next_change_token();
+        edit(&mut self.document)
+    }
+    /// A tracked geometry-only edit. Multiple edits between frames fall back
+    /// to ordinary validation, so no changes can be missed.
+    pub fn set_element_bounds(&mut self, index: usize, bounds: Rect) -> bool {
+        let Some(node) = self.document.elements.get_mut(index) else {
+            return false;
+        };
+        if node.bounds != bounds {
+            self.geometry_edit = Some((self.token, index));
+            self.token = next_change_token();
+            node.bounds = bounds;
+        }
+        true
+    }
+    pub(crate) fn geometry_edit(&self) -> Option<(u64, usize)> {
+        self.geometry_edit
+    }
+
+    pub(crate) fn token(&self) -> u64 {
+        self.token
+    }
+}
+
 impl DesignDocument {
     pub fn new(name: impl Into<String>, width: f32, height: f32) -> Self {
         Self {

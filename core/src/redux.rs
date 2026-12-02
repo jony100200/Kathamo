@@ -38,6 +38,21 @@ impl<S: Clone, A> Store<S, A> {
         }
     }
 
+    /// Apply a batch in order and notify listeners once with the final state.
+    /// An empty batch does not notify. This does not provide rollback.
+    pub fn dispatch_batch(&mut self, actions: impl IntoIterator<Item = A>) {
+        let mut changed = false;
+        for action in actions {
+            (self.reducer)(&mut self.state, &action);
+            changed = true;
+        }
+        if changed {
+            for listener in &self.listeners {
+                listener(&self.state);
+            }
+        }
+    }
+
     /// Subscribes a listener to state mutation events.
     pub fn subscribe<F>(&mut self, listener: F)
     where
@@ -55,7 +70,7 @@ pub struct UndoManager<S> {
     max_history: usize,
 }
 
-impl<S: Clone> UndoManager<S> {
+impl<S> UndoManager<S> {
     pub fn new(max_history: usize) -> Self {
         Self {
             undo_stack: VecDeque::new(),
@@ -76,8 +91,8 @@ impl<S: Clone> UndoManager<S> {
     /// Restores the previous state snapshot, pushing current state onto redo stack.
     pub fn undo(&mut self, current_state: &mut S) -> bool {
         if let Some(prev) = self.undo_stack.pop_back() {
-            self.redo_stack.push_back(current_state.clone());
-            *current_state = prev;
+            self.redo_stack
+                .push_back(std::mem::replace(current_state, prev));
             true
         } else {
             false
@@ -87,8 +102,8 @@ impl<S: Clone> UndoManager<S> {
     /// Re-applies the next state snapshot, pushing current state onto undo stack.
     pub fn redo(&mut self, current_state: &mut S) -> bool {
         if let Some(next) = self.redo_stack.pop_back() {
-            self.undo_stack.push_back(current_state.clone());
-            *current_state = next;
+            self.undo_stack
+                .push_back(std::mem::replace(current_state, next));
             true
         } else {
             false
@@ -114,6 +129,93 @@ impl<S: Clone> UndoManager<S> {
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
+    }
+}
+
+/// A reversible, ownership-moving edit. Toggle must be infallible for the
+/// document state to which the edit belongs. Clear history after unrelated
+/// structural changes that invalidate edit targets.
+pub trait ReversibleEdit<S> {
+    fn toggle(&mut self, state: &mut S);
+}
+
+/// Grouped delta history. Each group is one user operation, not a document clone.
+#[derive(Debug, Clone)]
+pub struct TransactionHistory<E> {
+    undo: VecDeque<Vec<E>>,
+    redo: VecDeque<Vec<E>>,
+    max_groups: usize,
+}
+impl<E> TransactionHistory<E> {
+    pub fn new(max_groups: usize) -> Self {
+        Self {
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            max_groups: max_groups.max(1),
+        }
+    }
+    pub fn execute<S>(&mut self, state: &mut S, mut edits: Vec<E>)
+    where
+        E: ReversibleEdit<S>,
+    {
+        if edits.is_empty() {
+            return;
+        }
+        for edit in &mut edits {
+            edit.toggle(state);
+        }
+        self.record_applied(edits);
+    }
+    /// Record inverse edits for a gesture already applied to the document.
+    pub fn record_applied(&mut self, edits: Vec<E>) {
+        if edits.is_empty() {
+            return;
+        }
+        self.redo.clear();
+        if self.undo.len() >= self.max_groups {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(edits);
+    }
+    pub fn undo<S>(&mut self, state: &mut S) -> bool
+    where
+        E: ReversibleEdit<S>,
+    {
+        let Some(mut edits) = self.undo.pop_back() else {
+            return false;
+        };
+        for edit in edits.iter_mut().rev() {
+            edit.toggle(state);
+        }
+        self.redo.push_back(edits);
+        true
+    }
+    pub fn redo<S>(&mut self, state: &mut S) -> bool
+    where
+        E: ReversibleEdit<S>,
+    {
+        let Some(mut edits) = self.redo.pop_back() else {
+            return false;
+        };
+        for edit in &mut edits {
+            edit.toggle(state);
+        }
+        self.undo.push_back(edits);
+        true
+    }
+    pub fn next_undo(&self) -> Option<&[E]> {
+        self.undo.back().map(Vec::as_slice)
+    }
+    pub fn next_redo(&self) -> Option<&[E]> {
+        self.redo.back().map(Vec::as_slice)
+    }
+
+    pub fn counts(&self) -> (usize, usize) {
+        (self.undo.len(), self.redo.len())
+    }
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
     }
 }
 
@@ -144,6 +246,36 @@ mod tests {
     }
 
     #[test]
+    fn transaction_group_order_redo_branch_and_capacity() {
+        struct Swap(i32);
+        impl ReversibleEdit<i32> for Swap {
+            fn toggle(&mut self, state: &mut i32) {
+                std::mem::swap(state, &mut self.0);
+            }
+        }
+        let mut h = TransactionHistory::new(2);
+        let mut state = 0;
+        h.execute(&mut state, vec![Swap(1), Swap(2)]);
+        assert_eq!(state, 2);
+        assert!(h.undo(&mut state));
+        assert_eq!(state, 0);
+        assert!(h.redo(&mut state));
+        assert_eq!(state, 2);
+        h.execute(&mut state, vec![Swap(3)]);
+        assert!(h.undo(&mut state));
+        assert_eq!(state, 2);
+        h.execute(&mut state, vec![Swap(4)]);
+        assert!(!h.redo(&mut state));
+        h.execute(&mut state, vec![Swap(5)]);
+        assert_eq!(h.counts(), (2, 0));
+        assert!(h.undo(&mut state));
+        assert_eq!(state, 4);
+        assert!(h.undo(&mut state));
+        assert_eq!(state, 2);
+        assert!(!h.undo(&mut state));
+    }
+
+    #[test]
     fn test_redux_store_dispatch_and_subscription() {
         let initial = AppState {
             counter: 0,
@@ -168,6 +300,39 @@ mod tests {
         store.dispatch(AppAction::SelectTool("Eraser".to_string()));
         assert_eq!(store.state().selected_tool, "Eraser");
         assert_eq!(notify_count.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn batch_dispatch_notifies_once_and_preserves_order() {
+        let mut store = Store::new(0, |state, action: &i32| {
+            *state = *state * 10 + *action;
+        });
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed_listener = observed.clone();
+        store.subscribe(move |state| observed_listener.lock().unwrap().push(*state));
+        store.dispatch_batch([1, 2, 3]);
+        store.dispatch_batch([]);
+        assert_eq!(*store.state(), 123);
+        assert_eq!(*observed.lock().unwrap(), vec![123]);
+    }
+
+    #[test]
+    fn undo_redo_moves_non_clone_state_without_copying_payload() {
+        #[derive(Debug)]
+        struct Snapshot(Vec<u8>);
+
+        let mut history = UndoManager::new(2);
+        let mut current = Snapshot(vec![7; 4096]);
+        let current_ptr = current.0.as_ptr();
+        let previous = Snapshot(vec![3; 4096]);
+        let previous_ptr = previous.0.as_ptr();
+        history.record_snapshot(previous);
+        assert!(history.undo(&mut current));
+        assert_eq!(current.0.as_ptr(), previous_ptr);
+        assert_eq!(current.0[0], 3);
+        assert!(history.redo(&mut current));
+        assert_eq!(current.0.as_ptr(), current_ptr);
+        assert_eq!(current.0[0], 7);
     }
 
     #[test]

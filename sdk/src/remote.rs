@@ -456,8 +456,10 @@ mod tests {
         let list = t(json!({"name":"agent_list",
             "annotations":{"readOnlyHint":true,"destructiveHint":false}}));
         assert!(list.one_tap_safe());
-        let read = t(json!({"name":"read_file","annotations":{"readOnlyHint":true},
-            "inputSchema":{"required":["path"]}}));
+        let read = t(
+            json!({"name":"read_file","annotations":{"readOnlyHint":true},
+            "inputSchema":{"required":["path"]}}),
+        );
         assert!(!read.one_tap_safe());
         let run = t(json!({"name":"run_terminal_command"}));
         assert!(run.destructive && !run.one_tap_safe());

@@ -1,8 +1,8 @@
 //! Renders a contact sheet of agent mascots (every mood, several agents, three
 //! sizes, both studio themes) with the CPU backend and saves it as a PNG for review.
 //!
-//! Output: `$KATHAMO_MASCOT_PREVIEW` if set, else `D:/KSAppDev/_work/sprint/mascot_preview.png`
-//! when that folder exists, else the system temp dir. A 2x (HiDPI) copy is written
+//! Output: `$KATHAMO_MASCOT_PREVIEW` if set, otherwise `mascot_preview.png`
+//! in the system temp directory. A 2x (HiDPI) copy is written
 //! next to it as `*_2x.png`.
 
 use std::path::PathBuf;
@@ -33,13 +33,7 @@ fn output_path() -> PathBuf {
     if let Ok(p) = std::env::var("KATHAMO_MASCOT_PREVIEW") {
         return PathBuf::from(p);
     }
-    let sprint = PathBuf::from("D:/KSAppDev/_work/sprint");
-    let dir = if sprint.is_dir() {
-        sprint
-    } else {
-        std::env::temp_dir()
-    };
-    dir.join("mascot_preview.png")
+    std::env::temp_dir().join("mascot_preview.png")
 }
 
 /// One theme panel: per size a row of the five moods, then eight agents at Ready.

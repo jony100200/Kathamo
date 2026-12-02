@@ -1,6 +1,6 @@
 //! Kathamo Chat — Collapsible Code & Document Artifact Preview Panel
 //!
-//! Side panel inspired by ChatGPT Canvas and Claude Artifacts. Displays code
+//! Collapsible side panel displaying code
 //! snippets and markdown specifications beside the main conversation area.
 
 use super::models::{CodeArtifact, UiState};

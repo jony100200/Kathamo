@@ -216,7 +216,48 @@ impl Default for Timeline {
     }
 }
 
+/// Read-only index over a timeline whose keyframes are sorted per track.
+/// Validation is paid once; the borrow prevents edits invalidating the index.
+pub struct TimelineKeyframeIndex<'a> {
+    timeline: &'a Timeline,
+}
+
+impl<'a> TimelineKeyframeIndex<'a> {
+    pub fn visible_keyframes(&self, track: usize, start: f64, end: f64) -> &'a [u32] {
+        let Some(track) = self.timeline.tracks.get(track) else {
+            return &[];
+        };
+        if !start.is_finite() || !end.is_finite() || start > end {
+            return &[];
+        }
+        let first = track.keyframes.partition_point(|f| (*f as f64) < start);
+        let last = track.keyframes.partition_point(|f| (*f as f64) <= end);
+        &track.keyframes[first..last]
+    }
+
+    pub fn render_clips(
+        &self,
+        buf: &mut CommandBuffer,
+        viewport: Rect,
+        palette: &ThemePalette,
+        view: TimelineView,
+        clips: &[TimelineClip<'_>],
+    ) {
+        self.timeline
+            .render_clips_impl(buf, viewport, palette, view, clips, Some(self));
+    }
+}
+
 impl Timeline {
+    /// Opt in when the document can maintain sorted keyframes. Public legacy
+    /// vectors may be unsorted, so ordinary rendering never assumes sorted data.
+    pub fn keyframe_index(&self) -> Option<TimelineKeyframeIndex<'_>> {
+        self.tracks
+            .iter()
+            .all(|track| track.keyframes.is_sorted())
+            .then_some(TimelineKeyframeIndex { timeline: self })
+    }
+
     /// Render app-provided clip spans without owning playback, decoding or document state.
     pub fn render_clips(
         &self,
@@ -225,6 +266,18 @@ impl Timeline {
         palette: &ThemePalette,
         view: TimelineView,
         clips: &[TimelineClip<'_>],
+    ) {
+        self.render_clips_impl(buf, viewport, palette, view, clips, None);
+    }
+
+    fn render_clips_impl(
+        &self,
+        buf: &mut CommandBuffer,
+        viewport: Rect,
+        palette: &ThemePalette,
+        view: TimelineView,
+        clips: &[TimelineClip<'_>],
+        index: Option<&TimelineKeyframeIndex<'_>>,
     ) {
         let geometry = TimelineGeometry::new(viewport, view);
         buf.push(DrawCommand::ClipPush { rect: viewport });
@@ -247,13 +300,13 @@ impl Timeline {
             let labels =
                 Rect::from_min_max(row.min, Vec2::new(geometry.lane.min.x - 6.0, row.max.y));
             buf.push(DrawCommand::ClipPush { rect: labels });
-            buf.push(DrawCommand::Text {
-                text: track.name.clone(),
-                pos: row.min + Vec2::new(8.0, 14.0),
-                size: 12.0,
-                color: palette.text_muted,
-                strong: false,
-            });
+            buf.push_text(
+                &track.name,
+                row.min + Vec2::new(8.0, 14.0),
+                12.0,
+                palette.text_muted,
+                false,
+            );
             buf.push(DrawCommand::ClipPop);
         }
         buf.push(DrawCommand::ClipPush {
@@ -302,11 +355,19 @@ impl Timeline {
                 }
             }
         }
-        for (index, track) in self.tracks.iter().enumerate().skip(view.first_track) {
-            let Some(row) = geometry.row(index) else {
+        let start = geometry.view.start_frame;
+        let end = start + geometry.view.visible_frames;
+        for (track_index, track) in self.tracks.iter().enumerate().skip(view.first_track) {
+            let Some(row) = geometry.row(track_index) else {
                 break;
             };
-            for frame in &track.keyframes {
+            let keys = index.map_or(track.keyframes.as_slice(), |idx| {
+                idx.visible_keyframes(track_index, start, end)
+            });
+            for frame in keys {
+                if (*frame as f64) < start || (*frame as f64) > end {
+                    continue;
+                }
                 let x = geometry.frame_x(*frame as f64);
                 buf.push(DrawCommand::Rect {
                     rect: Rect::from_min_size(
@@ -406,6 +467,9 @@ impl Timeline {
 
         let mut y = viewport.min.y + ruler_height + 10.0;
         for track in &self.tracks {
+            if y >= viewport.max.y {
+                break;
+            }
             let track_rect = Rect::from_min_size(
                 Vec2::new(viewport.min.x + 10.0, y),
                 Vec2::new(viewport.width() - 20.0, 32.0),
@@ -418,16 +482,19 @@ impl Timeline {
             });
 
             // Track name
-            buf.push(DrawCommand::Text {
-                text: track.name.clone(),
-                pos: Vec2::new(track_rect.min.x + 10.0, track_rect.min.y + 9.0),
-                size: 12.0,
-                color: palette.text_muted,
-                strong: false,
-            });
+            buf.push_text(
+                &track.name,
+                Vec2::new(track_rect.min.x + 10.0, track_rect.min.y + 9.0),
+                12.0,
+                palette.text_muted,
+                false,
+            );
 
             // Keyframe diamonds
             for &kf in &track.keyframes {
+                if kf > self.total_frames {
+                    continue;
+                }
                 let kf_x = track_start_x + (kf as f32) * frame_scale;
                 let kf_rect = Rect::from_min_size(
                     Vec2::new(kf_x - 4.0, track_rect.min.y + 11.0),
@@ -551,6 +618,52 @@ pub fn render_audio_waveform(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn million_keyframes_index_and_render_only_visible_range() {
+        let mut tl = Timeline::default();
+        tl.tracks = vec![TimelineTrack {
+            name: "Dense".into(),
+            keyframes: (0..1_000_000).collect(),
+        }];
+        let index = tl.keyframe_index().unwrap();
+        assert_eq!(
+            index.visible_keyframes(0, 500_000.0, 500_010.0),
+            &(500_000..=500_010).collect::<Vec<u32>>()[..]
+        );
+        let view = TimelineView {
+            start_frame: 500_000.0,
+            visible_frames: 10.0,
+            first_track: 0,
+        };
+        let viewport = Rect::from_min_size(Vec2::ZERO, Vec2::new(800.0, 200.0));
+        let mut buf = CommandBuffer::new();
+        index.render_clips(&mut buf, viewport, &ThemePalette::dark(), view, &[]);
+        assert!(buf.len() < 80);
+        let indexed = buf.len();
+        buf.clear();
+        tl.render_clips(&mut buf, viewport, &ThemePalette::dark(), view, &[]);
+        assert_eq!(buf.len(), indexed);
+    }
+
+    #[test]
+    fn unsorted_keyframes_keep_legacy_render_compatibility() {
+        let mut tl = Timeline::default();
+        tl.tracks = vec![TimelineTrack {
+            name: "Unsorted".into(),
+            keyframes: vec![900, 3, 7, 1],
+        }];
+        assert!(tl.keyframe_index().is_none());
+        let mut buf = CommandBuffer::new();
+        tl.render_clips(
+            &mut buf,
+            Rect::from_min_size(Vec2::ZERO, Vec2::new(800.0, 200.0)),
+            &ThemePalette::dark(),
+            TimelineView::new(10.0),
+            &[],
+        );
+        assert_eq!(buf.commands().iter().filter(|c| matches!(c, DrawCommand::Rect { fill, .. } if *fill == ThemePalette::dark().warning)).count(),3);
+    }
 
     #[test]
     fn timeline_and_waveform_render_clean_commands() {

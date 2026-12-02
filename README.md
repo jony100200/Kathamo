@@ -1,60 +1,50 @@
 <p align="center">
-  <img src="assets/KathamoFramework.png" alt="Kathamo (কাঠামো) — Native Rust Studio UI Framework" width="100%" />
+  <img src="assets/KathamoFramework.png" alt="Kathamo — Native Rust UI Framework" width="100%" />
 </p>
 
 <h1 align="center">Kathamo (কাঠামো)</h1>
 
-<p align="center"><b>Desktop apps that look like the modern web. Without shipping a browser.</b></p>
+<p align="center"><b>Build beautiful native apps. Create more. Compute less.</b></p>
 
 <p align="center">
-  <a href="#see-it-in-60-seconds">Live demos</a> ·
-  <a href="#your-first-app">Get started</a> ·
-  <a href="examples/">Example gallery</a> ·
-  <a href="skills/">Agent skills</a> ·
-  <a href="AGENT_GUIDE.md">Developer reference</a>
+  <a href="#try-it">Try it</a> ·
+  <a href="docs/GETTING_STARTED.md">Build an app</a> ·
+  <a href="examples/">Examples</a> ·
+  <a href="ROADMAP.md">What's next</a> ·
+  <a href="CHANGELOG.md">What's new</a>
 </p>
+
+Kathamo is a native Rust UI framework for creative tools, AI applications and desktop software. Build professional interfaces with ready-made controls, workspaces and editors, without embedding a browser. You bring the application's functionality; Kathamo provides the interface.
 
 <p align="center">
-  <a href="https://github.com/jony100200/Kathamo/actions/workflows/verify.yml"><img alt="Rust verification" src="https://github.com/jony100200/Kathamo/actions/workflows/verify.yml/badge.svg" /></a>
+  <a href="examples/glass_viewport/"><img src="assets/kathamo-glass-demo.gif" alt="Recorded native demo with rotating 3D geometry and live glass controls" width="800" /></a>
 </p>
 
----
+<p align="center"><i>Real 3D rendering with live glass panels on integrated graphics.</i><br/>
+<a href="assets/glass_viewport.jpg">Full-resolution screenshot</a> · <a href="examples/glass_viewport/">Demo source</a></p>
 
-You know the feeling. You open a beautiful app — soft glass panels, smooth animations, crisp type — and your fan spins up, because under the hood it is a whole web browser eating your memory and your GPU.
+## What can you build?
 
-Or you pick a lightweight native toolkit, and your app looks like it was made in 2005.
+| Build | Kathamo gives you |
+| --- | --- |
+| Creative tools | Canvas controls, layers and property panels, color pickers, timelines and asset browsers. |
+| Game and 3D editors | Dockable workspaces, scene trees, inspectors and a place to display your own 3D renderer. |
+| AI applications | Chat interfaces, model lists, progress controls, previews and resource-aware rendering options. |
+| Workflow editors | Interactive node graphs, connections, zoom, pan and selection. |
+| Desktop applications | Forms, menus, dialogs, themes, animated controls and keyboard navigation. |
 
-**Kathamo ends that trade-off.** It is a pure Rust UI framework that gives you the look and feel of Linear, Vercel and Raycast, running natively on your GPU, with no browser, no JavaScript, and no Electron.
+Design layouts visually, export Rust, or write your interface directly. Reuse the same components across your applications and keep your processing engine independent.
 
-> In Bengali idol-making, the **কাঠামো (Kathamo)** is the bamboo and wood frame built first. Clay, colour and ornament all rest on it. This framework is that frame for your app.
+## Why use Kathamo?
 
-<p align="center">
-  <img src="assets/glass_viewport.jpg" alt="A real 3D scene under live frosted-glass panels, built with Kathamo" width="100%" />
-  <br/><i>A real 3D viewport under live frosted glass. Every panel blurs the moving scene behind it.</i>
-</p>
+- **Build faster.** Start with reusable controls and editor workspaces rather than rebuilding your interface from scratch.
+- **Keep resources for your work.** Native rendering, a low-power GPU preference, optional memory budgets and idle-aware redraws help keep UI overhead under control.
+- **Make it yours.** Customize themes, layouts and components; use English and Bengali text.
+- **Work with coding agents.** Inspect controls, preview screens and automate UI interactions using the [agent tools](skills/).
 
-## Why Kathamo
+## Try it
 
-**It looks like the web.** Spring-animated hovers and toggles, frosted-glass menus and toasts, flexbox layout, glowing focus rings, sliding tab pills, crisp text with ellipsis, and syntax-coloured code blocks. The polish people expect today is built in.
-
-**It stays out of your way.** A full GPU app runs in about 175 MB of RAM and uses **0 % CPU when nothing is happening** — measured, not promised. It draws on the integrated GPU by default, so your discrete GPU and its VRAM stay free for games, renders and AI models.
-
-**It is built for creative tools.** Docking panels, node editors, timelines, property inspectors, asset browsers, command palettes and real 3D viewports come ready to use. Kathamo is the frame behind Kalponic Studio's own apps for 2D art, 3D, video, rigging and AI.
-
-**It speaks your language.** Proper text shaping for English and Bengali side by side, from day one.
-
-**It is pure Rust.** One fast binary. No Node, no webview, no runtime to install.
-
-**It works with AI agents.** Any app can save a screenshot of itself without a screen, and an inspector API lets agents find and test every control. Your coding agents can see what they build.
-
-## Who it is for
-
-- **Indie developers** building tools, launchers and editors who want them to feel premium.
-- **Game and art studios** making in-house pipelines that must look good and stay light.
-- **AI app builders** who need every megabyte of VRAM for the model, not the interface.
-- **Anyone tired of choosing** between beautiful and lightweight.
-
-## See it in 60 seconds
+Install [Rust](https://rustup.rs/) and [Git](https://git-scm.com/downloads). On Windows, use the MSVC Rust toolchain and the required C++ build tools.
 
 ```bash
 git clone https://github.com/jony100200/Kathamo
@@ -62,79 +52,47 @@ cd Kathamo
 cargo run --release -p kathamo --example glass_viewport
 ```
 
-Drag to orbit the scene, scroll to zoom, and watch the glass follow. All twelve runnable examples live together in the [**root-level example gallery**](examples/). Then try:
+Drag to orbit the scene, scroll to zoom, or change the lighting. The first build downloads and compiles dependencies.
 
-| Demo | What you will see |
-| :--- | :--- |
-| `cargo run --release -p kathamo --example kathamo_forge` | A game-engine editor: scene tree, inspector, asset browser, console |
-| `cargo run --release -p kathamo --example kathamo_chat` | A modern AI chat app with highlighted code blocks |
-| `cargo run --release -p kathamo --example visual_designer` | Drag-and-drop UI designer that exports Rust |
+| Try next | Command |
+| --- | --- |
+| Visual interface designer | `cargo run --release -p kathamo --example visual_designer` |
+| Game editor workspace | `cargo run --release -p kathamo --example kathamo_forge` |
+| AI chat interface | `cargo run --release -p kathamo --example kathamo_chat` |
+| Creative editor workspace | `cargo run --release -p kathamo --example creative_2d -- --native` |
 
-Browse the [complete demo gallery](examples/) for source code, screenshots, and exact commands. The gallery separates interactive native demos from headless validation examples.
+Browse all [13 SDK examples](examples/). These demonstrate interface capabilities; they do not include complete painting, game, video or AI engines.
 
-## Your first app
-
-Use Kathamo as a dependency in **your own Rust application**, without copying the framework into your project:
+## Build your own app
 
 ```bash
-cargo new kathamo-hello
-cd kathamo-hello
-cargo add kathamo --git https://github.com/jony100200/Kathamo
+cargo new my-app
+cd my-app
+cargo add kathamo --git https://github.com/jony100200/Kathamo --tag v0.1.0-preview.1
 ```
 
-Replace `src/main.rs` with:
+Follow the [first application tutorial](docs/GETTING_STARTED.md) for complete Rust code, workspace examples, customization and troubleshooting.
 
-```rust
-use kathamo::prelude::*;
+**Built with Kathamo:** [Ojon](https://github.com/jony100200/Ojon) uses the framework for its optional native model workstation interface.
 
-#[derive(Default)]
-struct Hello {
-    glow: bool,
-}
+## What's new
 
-impl KathamoApp for Hello {
-    fn title(&self) -> &str {
-        "Hello, Kathamo"
-    }
+**The Performance Update (v0.1.0-preview.1)** brings more efficient large collections, less repeated interface work, adjustable GPU resource budgets and canvas undo/redo.
 
-    fn update(&mut self, ctx: &mut AppContext) {
-        let area = Rect::from_min_size(Vec2::new(40.0, 40.0), Vec2::new(320.0, 200.0));
-        let mut ui = LayoutBuilder::new(area, &mut ctx.cmd_buf, &ctx.pointer, &ctx.theme);
-        ui.card(|ui| {
-            ui.heading("Hello, Kathamo");
-            ui.label("Native Rust. Web-grade looks.");
-            ui.toggle("Glow", &mut self.glow);
-            if ui.button("Click me") {
-                println!("clicked");
-            }
-        });
-    }
-}
+## What's next?
 
-fn main() {
-    run_native(Hello::default()).unwrap();
-}
-```
+Coming next: richer creator controls, easier visual app design, better workspaces, agent integration and broader platform support.
 
-Run `cargo run` in the new project to open a native window. Kathamo provides the interface; your application owns its data and behavior.
+[Explore the roadmap](ROADMAP.md) · [Read what's new](CHANGELOG.md)
 
 ## Platform support
 
-Kathamo is young and moving fast. It is built and tested on **Windows**. It should run on Linux, but that is not yet verified by the maintainer — if you try it, we would love to hear how it goes in an issue.
+Windows is the currently qualified desktop platform. Linux compatibility is not yet maintainer-verified. The Android demo has run on an emulator; real-device support needs further validation. See the [getting-started guide](docs/GETTING_STARTED.md) for platform details.
 
-**Android:** The native Android path has been exercised on an Android 14 emulator. Build the included public demo with:
+## Help shape Kathamo
 
-```powershell
-pwsh tools/android/build_apk.ps1
-```
+Share what you are building, suggest a capability or report a problem in [GitHub Issues](https://github.com/jony100200/Kathamo/issues). If Kathamo is useful to you, star the repository or share it with another developer.
 
-The public `examples/android_demo/` and `examples/setu_remote/` directories show the mobile application and optional remote-client integration. Real-device coverage and some international keyboard behavior are still being expanded.
+[Developer reference](AGENT_GUIDE.md) · [Agent skills](skills/) · [Contribute](CONTRIBUTING.md) · [Acknowledgements](ACKNOWLEDGEMENTS.md) · [License](LICENSE)
 
-## Go deeper
-
-- **[Developer reference](AGENT_GUIDE.md)** — architecture, controls, layouts and public APIs.
-- **[Agent skills](skills/)** — reusable framework, UI building, UX and visual QA instructions for coding agents.
-- **[Acknowledgements](ACKNOWLEDGEMENTS.md)** — the fonts, icons and open-source crates Kathamo stands on.
-- **License** — [MIT](LICENSE). Use it, ship it, build something beautiful.
-
-<p align="center"><i>Made with care by Kalponic Studio.</i></p>
+<p align="center"><i>Made by Kalponic Studio.</i></p>

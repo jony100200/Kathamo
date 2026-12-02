@@ -82,15 +82,22 @@ unsafe fn with_activity<R>(
     }
     let attach = (**vm).AttachCurrentThread?;
     let mut env: *mut JNIEnv = null_mut();
-    if attach(vm, &mut env as *mut *mut JNIEnv as *mut *mut c_void, null_mut()) != JNI_OK
+    if attach(
+        vm,
+        &mut env as *mut *mut JNIEnv as *mut *mut c_void,
+        null_mut(),
+    ) != JNI_OK
         || env.is_null()
     {
         return None;
     }
     let f = &**env;
-    let (Some(get_class), Some(check), Some(clear), Some(del)) =
-        (f.GetObjectClass, f.ExceptionCheck, f.ExceptionClear, f.DeleteLocalRef)
-    else {
+    let (Some(get_class), Some(check), Some(clear), Some(del)) = (
+        f.GetObjectClass,
+        f.ExceptionCheck,
+        f.ExceptionClear,
+        f.DeleteLocalRef,
+    ) else {
         return None;
     };
     let class = get_class(env, activity);

@@ -10,10 +10,15 @@ use ui_render::{CommandBuffer, DrawCommand};
 use ui_themes::ThemePalette;
 use ui_widgets::controls::{render_button, ButtonStyle};
 use ui_widgets::input::{render_text_input, render_toggle};
-use ui_widgets::{CanvasHost, ChatTranscript, HierarchyTree, MarkdownView, NodeEditor, Timeline};
+use ui_widgets::{
+    CanvasHost, ChatTranscript, HierarchyTree, MarkdownView, NodeEditor, StrokeHistory, Timeline,
+};
 
 use crate::components::{AssetBrowser, ConsoleView};
-use crate::designer::{DesignDocument, DesignElement, DesignKind, DesignPlacement};
+use crate::designer::{
+    next_change_token, DesignDocument, DesignElement, DesignKind, DesignPlacement,
+    VersionedDesignDocument,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiValue {
@@ -64,6 +69,8 @@ pub trait DesignWidget: Send + Sync {
     ) -> Option<UiEventKind> {
         None
     }
+    /// Release transient gesture state without emitting an activation.
+    fn pointer_cancel(&mut self) {}
     fn scroll(&mut self, _delta: Vec2, _pos: Vec2, _rect: Rect) {}
     fn key(&mut self, _key: Key, _modifiers: Modifiers) -> Option<UiEventKind> {
         None
@@ -80,6 +87,7 @@ type WidgetFactory = Arc<dyn Fn() -> Box<dyn DesignWidget> + Send + Sync>;
 pub struct ComponentRegistry {
     by_kind: HashMap<DesignKind, WidgetFactory>,
     by_id: HashMap<String, WidgetFactory>,
+    change_token: u64,
 }
 
 impl ComponentRegistry {
@@ -92,6 +100,7 @@ impl ComponentRegistry {
         F: Fn() -> Box<dyn DesignWidget> + Send + Sync + 'static,
     {
         self.by_kind.insert(kind, Arc::new(factory));
+        self.change_token = next_change_token();
     }
 
     pub fn register_id<F>(&mut self, id: impl Into<String>, factory: F)
@@ -99,6 +108,7 @@ impl ComponentRegistry {
         F: Fn() -> Box<dyn DesignWidget> + Send + Sync + 'static,
     {
         self.by_id.insert(id.into(), Arc::new(factory));
+        self.change_token = next_change_token();
     }
 
     fn factory(&self, node: &DesignElement) -> Option<&WidgetFactory> {
@@ -131,11 +141,11 @@ pub enum ResponsiveRule {
 enum Instance {
     Custom(Box<dyn DesignWidget>),
     Graph(NodeEditor),
-    Hierarchy(HierarchyTree),
+    Hierarchy(HierarchyTree, f64),
     Assets(AssetBrowser),
     Console(ConsoleView),
     Timeline(Timeline),
-    Canvas(CanvasHost),
+    Canvas(CanvasHost, StrokeHistory),
     Markdown(MarkdownView),
     Chat(ChatTranscript),
 }
@@ -150,11 +160,13 @@ impl Instance {
                 editor.groups.clear();
                 Some(Self::Graph(editor))
             }
-            DesignKind::Hierarchy => Some(Self::Hierarchy(HierarchyTree::new())),
+            DesignKind::Hierarchy => Some(Self::Hierarchy(HierarchyTree::new(), 0.0)),
             DesignKind::AssetBrowser => Some(Self::Assets(AssetBrowser::new())),
             DesignKind::Console => Some(Self::Console(ConsoleView::new())),
             DesignKind::Timeline => Some(Self::Timeline(Timeline::default())),
-            DesignKind::Viewport => Some(Self::Canvas(CanvasHost::new_2d())),
+            DesignKind::Viewport => {
+                Some(Self::Canvas(CanvasHost::new_2d(), StrokeHistory::new(64)))
+            }
             DesignKind::Markdown => Some(Self::Markdown(MarkdownView::new(label))),
             DesignKind::ChatTranscript => Some(Self::Chat(ChatTranscript::new())),
             _ => None,
@@ -171,11 +183,11 @@ impl Instance {
         match self {
             Self::Custom(w) => w.render(buf, rect, ptr, pal),
             Self::Graph(w) => w.render(buf, rect, pal),
-            Self::Hierarchy(w) => w.render(buf, rect, pal),
+            Self::Hierarchy(w, offset) => w.render_scrolled(buf, rect, pal, *offset),
             Self::Assets(w) => w.render(buf, rect, ptr, pal),
             Self::Console(w) => w.render(buf, rect, pal),
             Self::Timeline(w) => w.render(buf, rect, pal),
-            Self::Canvas(w) => w.render(buf, rect, pal),
+            Self::Canvas(w, _) => w.render(buf, rect, pal),
             Self::Markdown(w) => w.render(buf, rect, pal),
             Self::Chat(w) => w.render(buf, rect, pal),
         }
@@ -194,13 +206,13 @@ impl Instance {
                 w.handle_mouse_down(pos, button, rect);
                 None
             }
-            Self::Hierarchy(w) => w
-                .handle_mouse_down(pos, button, rect, ptr)
+            Self::Hierarchy(w, offset) => w
+                .handle_mouse_down_scrolled(pos, button, rect, ptr, *offset)
                 .map(|v| UiEventKind::Selected(format!("{v:?}"))),
             Self::Assets(w) => w
                 .handle_mouse_down(pos, button, rect)
                 .map(UiEventKind::Selected),
-            Self::Canvas(w) => {
+            Self::Canvas(w, _) => {
                 w.handle_mouse_down(pos, button, rect);
                 None
             }
@@ -219,13 +231,15 @@ impl Instance {
         }
     }
 
-    fn moving(&mut self, pos: Vec2, delta: Vec2, rect: Rect) {
+    fn moving(&mut self, pos: Vec2, delta: Vec2, rect: Rect, button: PointerButton) {
         match self {
             Self::Custom(w) => w.pointer_move(pos, delta, rect),
             Self::Graph(w) => w.handle_mouse_move(pos, delta, rect),
-            Self::Canvas(w) => {
+            Self::Canvas(w, _) => {
                 let ptr = PointerState {
-                    primary_down: true,
+                    primary_down: button == PointerButton::Primary,
+                    secondary_down: button == PointerButton::Secondary,
+                    middle_down: button == PointerButton::Middle,
                     ..PointerState::default()
                 };
                 w.handle_mouse_move(pos, delta, rect, &ptr);
@@ -241,11 +255,20 @@ impl Instance {
                 w.handle_mouse_up(pos, button, rect);
                 None
             }
-            Self::Canvas(w) => {
-                w.handle_mouse_up(pos, button);
+            Self::Canvas(w, history) => {
+                w.handle_mouse_up_with_history(pos, button, history);
                 None
             }
             _ => None,
+        }
+    }
+
+    fn cancel_pointer(&mut self) {
+        match self {
+            Self::Custom(w) => w.pointer_cancel(),
+            Self::Graph(w) => w.cancel_pointer(),
+            Self::Canvas(w, _) => w.cancel_pointer(),
+            _ => {}
         }
     }
 
@@ -253,9 +276,20 @@ impl Instance {
         match self {
             Self::Custom(w) => w.scroll(delta, pos, rect),
             Self::Graph(w) => w.handle_scroll(delta, pos, rect),
-            Self::Canvas(w) => {
+            Self::Canvas(w, _) => {
                 w.handle_scroll(delta, pos, rect);
             }
+            Self::Hierarchy(w, offset) => {
+                let rows = w.row_geometry(rect, *offset);
+                let step = if delta.y.is_finite() {
+                    -delta.y as f64 * 30.0
+                } else {
+                    0.0
+                };
+                *offset = (rows.offset + step).clamp(0.0, rows.max_scroll());
+            }
+            Self::Assets(w) => w.scroll_by(-delta.y * 28.0, rect),
+            Self::Console(w) => w.scroll_by(-delta.y * 20.0, rect),
             Self::Markdown(w) => {
                 w.scroll_y = (w.scroll_y - delta.y * 20.0).max(0.0);
             }
@@ -285,6 +319,33 @@ impl Instance {
     }
 }
 
+// Exact layout inputs, separate from presentation and application state. The public
+// document and rule maps can be edited directly, so a revision counter alone
+// would not be sufficient to detect all geometry changes.
+#[derive(Debug, PartialEq)]
+struct LayoutInput {
+    id: String,
+    parent: Option<String>,
+    authored: Rect,
+    placement: Option<DesignPlacement>,
+    responsive: Option<ResponsiveRule>,
+}
+
+impl LayoutInput {
+    fn matches(
+        &self,
+        node: &DesignElement,
+        doc: &DesignDocument,
+        rules: &HashMap<String, ResponsiveRule>,
+    ) -> bool {
+        self.id == node.id
+            && self.parent == node.parent
+            && self.authored == node.bounds
+            && self.placement == doc.layout_rules.get(&node.id).copied()
+            && self.responsive == rules.get(&node.id).copied()
+    }
+}
+
 /// A live runtime for designer-generated documents. No model runtime or app backend is embedded.
 pub struct DesignRuntime {
     pub registry: ComponentRegistry,
@@ -297,11 +358,28 @@ pub struct DesignRuntime {
     pub focused: Option<String>,
     instances: HashMap<String, (DesignKind, Instance)>,
     text_inputs: HashMap<String, TextEditBuffer>,
+    // Stable lifecycle index; rebuilt only when IDs, kinds or visibility change.
+    sync_nodes: HashMap<String, (DesignKind, bool)>,
+    active_factories: HashMap<String, WidgetFactory>,
     composition: Option<(String, String)>,
     pressed: Option<String>,
+    pressed_button: Option<PointerButton>,
     events: Vec<UiEvent>,
     // Logical document-sized layout plus optional rule overrides.
     computed: HashMap<String, Rect>,
+    layout_inputs: Vec<LayoutInput>,
+    layout_parents: Vec<Option<usize>>,
+    layout_children: ui_core::FlatAdjacency,
+    layout_order: Vec<usize>,
+    layout_rank: Vec<usize>,
+    layout_unique_ids: bool,
+    prepared_visible: Vec<usize>,
+    layout_dirty: Vec<bool>,
+    layout_queue: Vec<usize>,
+    last_layout_nodes: usize,
+    layout_document_size: Option<Vec2>,
+    prepared_token: Option<(u64, u64)>,
+    prepared_responsive: HashMap<String, ResponsiveRule>,
     bounds: Rect,
     root_scale: Vec2,
 }
@@ -323,10 +401,26 @@ impl DesignRuntime {
             focused: None,
             instances: HashMap::new(),
             text_inputs: HashMap::new(),
+            sync_nodes: HashMap::new(),
+            active_factories: HashMap::new(),
             composition: None,
             pressed: None,
+            pressed_button: None,
             events: Vec::new(),
             computed: HashMap::new(),
+            layout_inputs: Vec::new(),
+            layout_parents: Vec::new(),
+            layout_children: Default::default(),
+            layout_order: Vec::new(),
+            layout_rank: Vec::new(),
+            layout_unique_ids: true,
+            prepared_visible: Vec::new(),
+            layout_dirty: Vec::new(),
+            layout_queue: Vec::new(),
+            last_layout_nodes: 0,
+            layout_document_size: None,
+            prepared_token: None,
+            prepared_responsive: HashMap::new(),
             bounds: Rect::from_min_size(Vec2::ZERO, Vec2::new(1200.0, 760.0)),
             root_scale: Vec2::new(1.0, 1.0),
         }
@@ -353,6 +447,29 @@ impl DesignRuntime {
     }
     pub fn take_events(&mut self) -> Vec<UiEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Drain in FIFO order, retaining the runtime's event queue allocation.
+    pub fn drain_events_into(&mut self, output: &mut Vec<UiEvent>) {
+        output.append(&mut self.events);
+    }
+
+    /// Change focus and discard composition belonging to the old field.
+    pub fn set_focus(&mut self, id: Option<&str>) {
+        if self.focused.as_deref() != id {
+            self.composition = None;
+            self.focused = id.map(str::to_owned);
+        }
+    }
+
+    /// Cancel capture without dispatching a synthetic activation.
+    pub fn cancel_pointer(&mut self) {
+        if let Some(id) = self.pressed.take() {
+            if let Some((_, instance)) = self.instances.get_mut(&id) {
+                instance.cancel_pointer();
+            }
+        }
+        self.pressed_button = None;
     }
 
     /// Deterministic, ID-addressed interface operation for agents and tests.
@@ -410,7 +527,7 @@ impl DesignRuntime {
 
     pub fn hierarchy(&mut self, id: &str) -> Option<&mut HierarchyTree> {
         match self.instances.get_mut(id) {
-            Some((_, Instance::Hierarchy(tree))) => Some(tree),
+            Some((_, Instance::Hierarchy(tree, _))) => Some(tree),
             _ => None,
         }
     }
@@ -436,49 +553,104 @@ impl DesignRuntime {
         }
     }
 
+    /// Clear local brush history before replacing or externally restructuring the canvas.
+    pub fn clear_canvas_history(&mut self, id: &str) {
+        if let Some((_, Instance::Canvas(_, history))) = self.instances.get_mut(id) {
+            history.clear();
+        }
+    }
+
     pub fn canvas(&mut self, id: &str) -> Option<&mut CanvasHost> {
         match self.instances.get_mut(id) {
-            Some((_, Instance::Canvas(canvas))) => Some(canvas),
+            Some((_, Instance::Canvas(canvas, _))) => Some(canvas),
             _ => None,
         }
     }
 
     pub fn sync(&mut self, doc: &DesignDocument) {
+        self.prepared_token = None;
         // Explicit consumer bindings take precedence; document defaults are applied once.
         for (id, key) in &doc.state_bindings {
-            self.bindings
-                .entry(id.clone())
-                .or_insert_with(|| key.clone());
+            if !self.bindings.contains_key(id) {
+                self.bindings.insert(id.clone(), key.clone());
+            }
         }
         for (id, action) in &doc.action_bindings {
-            self.actions
-                .entry(id.clone())
-                .or_insert_with(|| action.clone());
+            if !self.actions.contains_key(id) {
+                self.actions.insert(id.clone(), action.clone());
+            }
         }
-        self.instances.retain(|id, _| doc.find(id).is_some());
-        self.text_inputs.retain(|id, _| doc.find(id).is_some());
+        let changed = self.sync_nodes.len() != doc.elements.len()
+            || doc
+                .elements
+                .iter()
+                .any(|n| self.sync_nodes.get(&n.id) != Some(&(n.kind, n.visible)));
+        if changed {
+            // Release stale focus/capture before replacing the previous lifecycle index.
+            let valid = |id: &str| {
+                doc.find(id).is_some_and(|n| {
+                    n.visible
+                        && self
+                            .sync_nodes
+                            .get(id)
+                            .map_or(true, |(kind, _)| *kind == n.kind)
+                })
+            };
+            let clear_focus = self.focused.as_deref().is_some_and(|id| !valid(id));
+            let clear_capture = self.pressed.as_deref().is_some_and(|id| !valid(id));
+            if clear_focus {
+                self.set_focus(None);
+            }
+            if clear_capture {
+                self.cancel_pointer();
+            }
+            self.sync_nodes.clear();
+            self.sync_nodes.extend(
+                doc.elements
+                    .iter()
+                    .map(|n| (n.id.clone(), (n.kind, n.visible))),
+            );
+            let nodes = &self.sync_nodes;
+            self.instances
+                .retain(|id, (kind, _)| nodes.get(id).is_some_and(|(k, _)| k == kind));
+            self.active_factories
+                .retain(|id, _| self.instances.contains_key(id));
+            self.text_inputs.retain(|id, _| {
+                nodes
+                    .get(id)
+                    .is_some_and(|(k, _)| *k == DesignKind::TextInput)
+            });
+        }
         for node in &doc.elements {
-            let recreate = self
-                .instances
-                .get(&node.id)
-                .is_some_and(|(kind, _)| *kind != node.kind);
-            if recreate {
+            let factory = self.registry.factory(node);
+            let same_factory = match (self.active_factories.get(&node.id), factory) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if !same_factory {
+                // A late registration or replacement must take effect, without
+                // recreating unrelated widget instances and losing their state.
+                let factory = factory.cloned();
+                if self.pressed.as_deref() == Some(node.id.as_str()) {
+                    self.cancel_pointer();
+                }
                 self.instances.remove(&node.id);
+                self.active_factories.remove(&node.id);
+                if let Some(factory) = factory {
+                    self.instances
+                        .insert(node.id.clone(), (node.kind, Instance::Custom(factory())));
+                    self.active_factories.insert(node.id.clone(), factory);
+                }
             }
             if !self.instances.contains_key(&node.id) {
-                let instance = self
-                    .registry
-                    .factory(node)
-                    .map(|f| Instance::Custom(f()))
-                    .or_else(|| Instance::from_kind(node.kind, &node.label));
-                if let Some(value) = instance {
+                if let Some(value) = Instance::from_kind(node.kind, &node.label) {
                     self.instances.insert(node.id.clone(), (node.kind, value));
                 }
             }
-            if node.kind == DesignKind::TextInput {
+            if node.kind == DesignKind::TextInput && !self.text_inputs.contains_key(&node.id) {
                 self.text_inputs
-                    .entry(node.id.clone())
-                    .or_insert_with(|| TextEditBuffer::new(""));
+                    .insert(node.id.clone(), TextEditBuffer::new(""));
             }
         }
     }
@@ -486,38 +658,172 @@ impl DesignRuntime {
     /// Recompute real component bounds. Layout rules use document coordinates and
     /// preserve parent-relative positioning. The root scales to its assigned window.
     pub fn relayout(&mut self, doc: &DesignDocument, bounds: Rect) {
+        self.prepared_token = None;
+        let document_size = Vec2::new(doc.width, doc.height);
+        let topology_changed = self.layout_inputs.len() != doc.elements.len()
+            || self
+                .layout_inputs
+                .iter()
+                .zip(&doc.elements)
+                .any(|(input, node)| input.id != node.id || input.parent != node.parent);
+        let all = topology_changed
+            || self.bounds != bounds
+            || self.layout_document_size != Some(document_size);
+        self.last_layout_nodes = 0;
+        self.layout_dirty.clear();
+        self.layout_dirty.resize(doc.elements.len(), all);
+        self.layout_queue.clear();
+        for (i, node) in doc.elements.iter().enumerate() {
+            if all
+                || !self
+                    .layout_inputs
+                    .get(i)
+                    .is_some_and(|input| input.matches(node, doc, &self.responsive))
+            {
+                self.layout_dirty[i] = true;
+                self.layout_queue.push(i);
+            }
+        }
+        if !all && self.layout_queue.is_empty() {
+            return;
+        }
         self.bounds = bounds;
-        // Uniform DPI-safe document scale leaves any extra width/height available
-        // for anchored or fill-constrained components rather than stretching fonts.
+        self.layout_document_size = Some(document_size);
+        self.layout_inputs.truncate(doc.elements.len());
+        for &i in &self.layout_queue {
+            let node = &doc.elements[i];
+            let placement = doc.layout_rules.get(&node.id).copied();
+            let responsive = self.responsive.get(&node.id).copied();
+            if let Some(input) = self.layout_inputs.get_mut(i) {
+                if input.id != node.id {
+                    input.id.clone_from(&node.id);
+                }
+                if input.parent != node.parent {
+                    input.parent.clone_from(&node.parent);
+                }
+                input.authored = node.bounds;
+                input.placement = placement;
+                input.responsive = responsive;
+            } else {
+                self.layout_inputs.push(LayoutInput {
+                    id: node.id.clone(),
+                    parent: node.parent.clone(),
+                    authored: node.bounds,
+                    placement,
+                    responsive,
+                });
+            }
+        }
+        if topology_changed {
+            // Flat parent/child topology. Invalid parents, duplicate IDs and
+            // cycles are excluded from the reachable layout forest.
+            let mut ids = HashMap::with_capacity(doc.elements.len());
+            for (i, node) in doc.elements.iter().enumerate() {
+                ids.entry(node.id.as_str()).or_insert(i);
+            }
+            self.layout_unique_ids = ids.len() == doc.elements.len();
+            self.layout_parents.clear();
+            self.layout_order.clear();
+            for (i, node) in doc.elements.iter().enumerate() {
+                if ids.get(node.id.as_str()) != Some(&i) {
+                    self.layout_parents.push(None);
+                    continue;
+                }
+                let parent = node.parent.as_deref().and_then(|id| ids.get(id).copied());
+                self.layout_parents.push(parent);
+                if node.parent.is_none() {
+                    self.layout_order.push(i);
+                }
+            }
+            self.layout_children.rebuild(
+                doc.elements.len(),
+                self.layout_parents
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, p)| p.map(|p| (p, i))),
+            );
+            let mut head = 0;
+            while head < self.layout_order.len() {
+                let i = self.layout_order[head];
+                head += 1;
+                self.layout_order
+                    .extend_from_slice(self.layout_children.neighbors(i));
+            }
+            self.layout_rank.clear();
+            self.layout_rank.resize(doc.elements.len(), usize::MAX);
+            for (rank, &i) in self.layout_order.iter().enumerate() {
+                self.layout_rank[i] = rank;
+            }
+        }
+        if all {
+            self.computed.clear();
+        } else {
+            // Propagate only from changed roots. Each descendant is marked once.
+            let mut head = 0;
+            while head < self.layout_queue.len() {
+                let i = self.layout_queue[head];
+                head += 1;
+                for &child in self.layout_children.neighbors(i) {
+                    if !self.layout_dirty[child] {
+                        self.layout_dirty[child] = true;
+                        self.layout_queue.push(child);
+                    }
+                }
+            }
+        }
         let scale = (bounds.width() / doc.width.max(1.0))
             .min(bounds.height() / doc.height.max(1.0))
             .max(0.01);
         self.root_scale = Vec2::splat(scale);
-        self.computed.clear();
-        // Parent ordering is not required for loading, so resolve recursively.
-        for node in &doc.elements {
-            self.resolve(doc, &node.id, 0);
+        if all {
+            self.layout_queue.clear();
+            self.layout_queue.extend_from_slice(&self.layout_order);
+        } else {
+            self.layout_queue
+                .retain(|&i| self.layout_rank[i] != usize::MAX);
+            self.layout_queue
+                .sort_unstable_by_key(|&i| self.layout_rank[i]);
+        }
+        self.recompute_layout_queue(doc, document_size);
+    }
+
+    fn recompute_layout_queue(&mut self, doc: &DesignDocument, document_size: Vec2) {
+        self.last_layout_nodes = 0;
+        for position in 0..self.layout_queue.len() {
+            let i = self.layout_queue[position];
+            let node = &doc.elements[i];
+            let (parent, authored_parent) = if let Some(p) = self.layout_parents[i] {
+                let parent = &doc.elements[p];
+                let Some(rect) = self.computed.get(&parent.id).copied() else {
+                    continue;
+                };
+                (rect, parent.bounds.size())
+            } else {
+                (self.bounds, document_size)
+            };
+            let rect = self.resolve_bounds(doc, node, parent, authored_parent);
+            if let Some(existing) = self.computed.get_mut(&node.id) {
+                *existing = rect;
+            } else {
+                self.computed.insert(node.id.clone(), rect);
+            }
+            self.last_layout_nodes += 1;
         }
     }
 
-    fn resolve(&mut self, doc: &DesignDocument, id: &str, depth: usize) -> Option<Rect> {
-        if let Some(r) = self.computed.get(id) {
-            return Some(*r);
-        }
-        if depth > doc.elements.len() {
-            return None;
-        }
-        let node = doc.find(id)?;
-        let parent = if let Some(parent_id) = &node.parent {
-            self.resolve(doc, parent_id, depth + 1)?
-        } else {
-            self.bounds
-        };
-        let authored_parent = if let Some(parent_id) = &node.parent {
-            doc.find(parent_id)?.bounds.size()
-        } else {
-            Vec2::new(doc.width, doc.height)
-        };
+    /// Number of components whose bounds were recomputed during the last layout.
+    pub fn last_layout_nodes(&self) -> usize {
+        self.last_layout_nodes
+    }
+
+    fn resolve_bounds(
+        &self,
+        doc: &DesignDocument,
+        node: &DesignElement,
+        parent: Rect,
+        authored_parent: Vec2,
+    ) -> Rect {
+        let id = node.id.as_str();
         let authored = node.bounds;
         let scaled = Vec2::new(
             authored.width() * self.root_scale.x,
@@ -601,9 +907,7 @@ impl DesignRuntime {
                 }
             }
         }
-        let rect = Rect::from_min_size(pos, size);
-        self.computed.insert(id.to_owned(), rect);
-        Some(rect)
+        Rect::from_min_size(pos, size)
     }
 
     pub fn component_bounds(&self, id: &str) -> Option<Rect> {
@@ -621,17 +925,108 @@ impl DesignRuntime {
     ) {
         self.sync(doc);
         self.relayout(doc, bounds);
-        buf.push(DrawCommand::ClipPush { rect: bounds });
-        for node in &doc.elements {
-            if !node.visible {
-                continue;
+        self.refresh_visible(doc, bounds);
+        self.render_prepared(doc, buf, bounds, ptr, pal);
+    }
+
+    /// Skip lifecycle and geometry scans for an unchanged managed document.
+    /// Call invalidate_document_cache() after directly clearing public runtime bindings.
+    pub fn render_versioned(
+        &mut self,
+        doc: &VersionedDesignDocument,
+        buf: &mut CommandBuffer,
+        bounds: Rect,
+        ptr: &PointerState,
+        pal: &ThemePalette,
+    ) {
+        let token = (doc.token(), self.registry.change_token);
+        if self.prepared_token != Some(token)
+            || self.bounds != bounds
+            || self.prepared_responsive != self.responsive
+        {
+            let targeted = doc.geometry_edit().filter(|&(previous, _)| {
+                self.prepared_token == Some((previous, self.registry.change_token))
+                    && self.bounds == bounds
+                    && self.prepared_responsive == self.responsive
+                    && self.layout_unique_ids
+            });
+            if let Some((_, index)) = targeted {
+                self.relayout_geometry_edit(doc.document(), index);
+            } else {
+                self.sync(doc.document());
+                self.relayout(doc.document(), bounds);
+                self.prepared_responsive.clone_from(&self.responsive);
+                self.refresh_visible(doc.document(), bounds);
             }
+            self.prepared_token = Some(token);
+        }
+        self.render_prepared(doc.document(), buf, bounds, ptr, pal);
+    }
+
+    fn relayout_geometry_edit(&mut self, doc: &DesignDocument, index: usize) {
+        self.layout_inputs[index].authored = doc.elements[index].bounds;
+        self.layout_queue.clear();
+        self.last_layout_nodes = 0;
+        if self.layout_rank[index] == usize::MAX {
+            return;
+        }
+        self.layout_queue.push(index);
+        let mut head = 0;
+        while head < self.layout_queue.len() {
+            let i = self.layout_queue[head];
+            head += 1;
+            self.layout_queue
+                .extend_from_slice(self.layout_children.neighbors(i));
+        }
+        self.recompute_layout_queue(doc, Vec2::new(doc.width, doc.height));
+        for &i in &self.layout_queue {
+            let node = &doc.elements[i];
+            let visible = node.visible
+                && self
+                    .computed
+                    .get(&node.id)
+                    .is_some_and(|r| r.intersects(self.bounds));
+            match (visible, self.prepared_visible.binary_search(&i)) {
+                (true, Err(at)) => self.prepared_visible.insert(at, i),
+                (false, Ok(at)) => {
+                    self.prepared_visible.remove(at);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn invalidate_document_cache(&mut self) {
+        self.prepared_token = None;
+    }
+
+    fn refresh_visible(&mut self, doc: &DesignDocument, bounds: Rect) {
+        self.prepared_visible.clear();
+        self.prepared_visible
+            .extend(doc.elements.iter().enumerate().filter_map(|(i, node)| {
+                (node.visible
+                    && self
+                        .computed
+                        .get(&node.id)
+                        .is_some_and(|r| r.intersects(bounds)))
+                .then_some(i)
+            }));
+    }
+
+    fn render_prepared(
+        &mut self,
+        doc: &DesignDocument,
+        buf: &mut CommandBuffer,
+        bounds: Rect,
+        ptr: &PointerState,
+        pal: &ThemePalette,
+    ) {
+        buf.push(DrawCommand::ClipPush { rect: bounds });
+        for position in 0..self.prepared_visible.len() {
+            let node = &doc.elements[self.prepared_visible[position]];
             let Some(rect) = self.component_bounds(&node.id) else {
                 continue;
             };
-            if !rect.intersects(bounds) {
-                continue;
-            }
             buf.push(DrawCommand::ClipPush { rect });
             if let Some((_, instance)) = self.instances.get_mut(&node.id) {
                 instance.render(buf, rect, ptr, pal);
@@ -701,13 +1096,13 @@ impl DesignRuntime {
                             radius: CornerRadius::same(3.0),
                             stroke: Stroke::new(1.0, pal.border),
                         });
-                        buf.push(DrawCommand::Text {
-                            text: node.label.clone(),
-                            pos: rect.min + Vec2::new(8.0, 7.0),
-                            size: 12.0,
-                            color: node.foreground,
-                            strong: true,
-                        });
+                        buf.push_text(
+                            &node.label,
+                            rect.min + Vec2::new(8.0, 7.0),
+                            12.0,
+                            node.foreground,
+                            true,
+                        );
                     }
                 }
             }
@@ -742,18 +1137,19 @@ impl DesignRuntime {
         button: PointerButton,
         ptr: &PointerState,
     ) -> bool {
+        // One active capture at a time; other button transitions cannot steal it.
+        if self.pressed.is_some() {
+            return false;
+        }
         let Some(node) = self.hit(doc, pos) else {
-            self.focused = None;
-            self.pressed = None;
+            self.set_focus(None);
             return false;
         };
         let id = node.id.clone();
         let rect = self.component_bounds(&id).unwrap();
-        if self.focused.as_deref() != Some(id.as_str()) {
-            self.composition = None;
-        }
-        self.focused = Some(id.clone());
+        self.set_focus(Some(&id));
         self.pressed = Some(id.clone());
+        self.pressed_button = Some(button);
         if let Some((_, instance)) = self.instances.get_mut(&id) {
             if let Some(event) = instance.down(pos, button, rect, ptr) {
                 self.emit(&id, event);
@@ -763,19 +1159,29 @@ impl DesignRuntime {
     }
 
     pub fn pointer_move(&mut self, pos: Vec2, delta: Vec2) {
-        if let Some(id) = self.pressed.clone() {
+        if let (Some(id), Some(button)) = (self.pressed.as_deref(), self.pressed_button) {
             if let (Some(rect), Some((_, instance))) =
-                (self.component_bounds(&id), self.instances.get_mut(&id))
+                (self.computed.get(id).copied(), self.instances.get_mut(id))
             {
-                instance.moving(pos, delta, rect);
+                instance.moving(pos, delta, rect, button);
             }
         }
     }
 
     pub fn pointer_up(&mut self, doc: &DesignDocument, pos: Vec2, button: PointerButton) -> bool {
+        if self.pressed_button != Some(button) {
+            return false;
+        }
+        self.pressed_button = None;
         let Some(id) = self.pressed.take() else {
             return false;
         };
+        if !doc.find(&id).is_some_and(|n| n.visible) {
+            if let Some((_, instance)) = self.instances.get_mut(&id) {
+                instance.cancel_pointer();
+            }
+            return false;
+        }
         let Some(rect) = self.component_bounds(&id) else {
             return false;
         };
@@ -799,11 +1205,11 @@ impl DesignRuntime {
     }
 
     pub fn scroll(&mut self, doc: &DesignDocument, delta: Vec2, pos: Vec2) -> bool {
-        let Some(id) = self.hit(doc, pos).map(|n| n.id.clone()) else {
+        let Some(id) = self.hit(doc, pos).map(|n| n.id.as_str()) else {
             return false;
         };
         if let (Some(rect), Some((_, instance))) =
-            (self.component_bounds(&id), self.instances.get_mut(&id))
+            (self.computed.get(id).copied(), self.instances.get_mut(id))
         {
             instance.wheel(delta, pos, rect);
             return true;
@@ -813,42 +1219,54 @@ impl DesignRuntime {
 
     pub fn key_down(&mut self, doc: &DesignDocument, key: Key, modifiers: Modifiers) -> bool {
         if key == Key::Tab {
-            let controls: Vec<&str> = doc
-                .elements
-                .iter()
-                .filter(|n| {
-                    n.visible
-                        && matches!(
-                            n.kind,
-                            DesignKind::Button | DesignKind::Toggle | DesignKind::TextInput
-                        )
-                })
-                .map(|n| n.id.as_str())
-                .collect();
-            if controls.is_empty() {
-                return false;
-            }
-            let index = self
-                .focused
-                .as_ref()
-                .and_then(|id| controls.iter().position(|x| *x == id))
-                .unwrap_or(if modifiers.shift {
-                    0
-                } else {
-                    controls.len() - 1
-                });
+            let controls = doc.elements.iter().filter(|n| {
+                n.visible
+                    && matches!(
+                        n.kind,
+                        DesignKind::Button | DesignKind::Toggle | DesignKind::TextInput
+                    )
+            });
+            let focused = self.focused.as_deref();
             let next = if modifiers.shift {
-                (index + controls.len() - 1) % controls.len()
+                let mut iter = controls.rev();
+                let first = iter.next();
+                if first.is_some_and(|n| Some(n.id.as_str()) == focused) {
+                    iter.next().or(first)
+                } else {
+                    iter.skip_while(|n| Some(n.id.as_str()) != focused)
+                        .nth(1)
+                        .or(first)
+                }
             } else {
-                (index + 1) % controls.len()
+                let mut iter = controls;
+                let first = iter.next();
+                if first.is_some_and(|n| Some(n.id.as_str()) == focused) {
+                    iter.next().or(first)
+                } else {
+                    iter.skip_while(|n| Some(n.id.as_str()) != focused)
+                        .nth(1)
+                        .or(first)
+                }
             };
-            self.focused = Some(controls[next].to_owned());
+            let Some(next) = next else {
+                return false;
+            };
+            self.set_focus(Some(&next.id));
             return true;
         }
         let Some(id) = self.focused.clone() else {
             return false;
         };
+        if !doc.find(&id).is_some_and(|n| n.visible) {
+            self.set_focus(None);
+            return false;
+        }
         if let Some((_, instance)) = self.instances.get_mut(&id) {
+            if let Instance::Canvas(canvas, history) = instance {
+                if history.handle_key_down(canvas, key.clone(), modifiers) {
+                    return true;
+                }
+            }
             if let Some(event) = instance.key(key.clone(), modifiers) {
                 self.emit(&id, event);
                 return true;
@@ -886,7 +1304,8 @@ impl DesignRuntime {
                 if editor.as_str() != initial {
                     editor.set_text(initial);
                 }
-                // TextEditBuffer keeps cursor/selection on Unicode scalar boundaries.
+                // Caret/selection motion is not a content change.
+                let revision = editor.revision();
                 match key {
                     Key::Backspace => {
                         editor.backspace();
@@ -898,9 +1317,11 @@ impl DesignRuntime {
                     Key::ArrowRight => editor.move_right(modifiers.shift),
                     _ => {}
                 }
-                let changed = UiValue::Text(editor.as_str().to_owned());
-                self.values.insert(k, changed.clone());
-                self.emit(&id, UiEventKind::Changed(changed));
+                if editor.revision() != revision {
+                    let changed = UiValue::Text(editor.as_str().to_owned());
+                    self.values.insert(k, changed.clone());
+                    self.emit(&id, UiEventKind::Changed(changed));
+                }
             }
             _ => return false,
         }
@@ -911,6 +1332,10 @@ impl DesignRuntime {
         let Some(id) = self.focused.clone() else {
             return false;
         };
+        if !doc.find(&id).is_some_and(|n| n.visible) {
+            self.set_focus(None);
+            return false;
+        }
         if let Some((_, instance)) = self.instances.get_mut(&id) {
             if let Some(event) = instance.text(text) {
                 self.emit(&id, event);
@@ -945,7 +1370,11 @@ impl DesignRuntime {
         let Some(id) = self.focused.clone() else {
             return false;
         };
-        if doc.find(&id).map(|n| n.kind) != Some(DesignKind::TextInput) {
+        if !doc
+            .find(&id)
+            .is_some_and(|n| n.visible && n.kind == DesignKind::TextInput)
+        {
+            self.set_focus(None);
             return false;
         }
         match event {
@@ -1039,6 +1468,276 @@ mod tests {
         assert!(rt.text_input(&doc, "বাংলা hello"));
         assert_eq!(rt.get(&id), Some(&UiValue::Text("বাংলা hello".into())));
     }
+    #[test]
+    fn versioned_document_refreshes_after_edit_and_registry_change() {
+        let mut doc = VersionedDesignDocument::new(DesignDocument::new("Versioned", 800.0, 600.0));
+        let id = doc.edit(|doc| doc.add(DesignKind::Label, "Test", rect(10.0, 10.0, 100.0, 30.0)));
+        let mut rt = DesignRuntime::new();
+        let mut buf = CommandBuffer::new();
+        let bounds = rect(0.0, 0.0, 800.0, 600.0);
+        let ptr = PointerState::default();
+        let pal = ThemePalette::dark();
+        rt.render_versioned(&doc, &mut buf, bounds, &ptr, &pal);
+        let old = rt.prepared_token;
+        assert!(old.is_some());
+        buf.clear();
+        rt.render_versioned(&doc, &mut buf, bounds, &ptr, &pal);
+        assert_eq!(rt.prepared_token, old);
+        doc.edit(|doc| doc.find_mut(&id).unwrap().bounds = rect(50.0, 10.0, 100.0, 30.0));
+        rt.render_versioned(&doc, &mut buf, bounds, &ptr, &pal);
+        assert_ne!(rt.prepared_token, old);
+        assert_eq!(rt.component_bounds(&id).unwrap().min.x, 50.0);
+        let previous = rt.prepared_token;
+        rt.registry.register_id(&id, || {
+            struct Widget;
+            impl DesignWidget for Widget {
+                fn render(
+                    &mut self,
+                    _: &mut CommandBuffer,
+                    _: Rect,
+                    _: &PointerState,
+                    _: &ThemePalette,
+                ) {
+                }
+            }
+            Box::new(Widget)
+        });
+        rt.render_versioned(&doc, &mut buf, bounds, &ptr, &pal);
+        assert_ne!(rt.prepared_token, previous);
+        assert!(rt.instances.contains_key(&id));
+    }
+
+    #[test]
+    fn layout_cache_tracks_public_geometry_and_rules_but_not_labels() {
+        let mut doc = DesignDocument::new("Cache", 800.0, 600.0);
+        let parent = doc.add(DesignKind::Panel, "Parent", rect(10.0, 20.0, 400.0, 200.0));
+        let child = doc.add(DesignKind::Button, "Child", rect(5.0, 6.0, 100.0, 30.0));
+        doc.elements[1].parent = Some(parent.clone());
+        let mut rt = DesignRuntime::new();
+        let bounds = rect(0.0, 0.0, 800.0, 600.0);
+        rt.relayout(&doc, bounds);
+        assert_eq!(
+            rt.component_bounds(&child),
+            Some(rect(15.0, 26.0, 100.0, 30.0))
+        );
+        assert_eq!(rt.last_layout_nodes(), 2);
+        doc.elements[1].label.push_str(" renamed");
+        rt.relayout(&doc, bounds);
+        assert_eq!(rt.last_layout_nodes(), 0);
+
+        doc.elements[0].bounds = rect(30.0, 40.0, 400.0, 200.0);
+        rt.relayout(&doc, bounds);
+        assert_eq!(rt.last_layout_nodes(), 2);
+        assert_eq!(
+            rt.component_bounds(&child),
+            Some(rect(35.0, 46.0, 100.0, 30.0))
+        );
+
+        doc.layout_rules
+            .insert(child.clone(), DesignPlacement::Fill);
+        rt.relayout(&doc, bounds);
+        assert_eq!(rt.component_bounds(&child), rt.component_bounds(&parent));
+        rt.responsive
+            .insert(child.clone(), ResponsiveRule::Absolute);
+        rt.relayout(&doc, bounds);
+        assert_eq!(
+            rt.component_bounds(&child),
+            Some(rect(35.0, 46.0, 100.0, 30.0))
+        );
+
+        // Public reparenting, reordered nodes, and removed parents invalidate.
+        doc.elements.swap(0, 1);
+        rt.relayout(&doc, bounds);
+        assert_eq!(
+            rt.component_bounds(&child),
+            Some(rect(35.0, 46.0, 100.0, 30.0))
+        );
+        doc.elements.retain(|node| node.id != parent);
+        rt.relayout(&doc, bounds);
+        assert!(rt.component_bounds(&parent).is_none());
+        assert!(rt.component_bounds(&child).is_none());
+    }
+
+    #[test]
+    fn runtime_canvas_undo_and_redo_without_action_events() {
+        let mut doc = DesignDocument::new("Canvas", 400.0, 300.0);
+        let id = doc.add(DesignKind::Viewport, "Paint", rect(0.0, 0.0, 400.0, 300.0));
+        let mut rt = DesignRuntime::new();
+        rt.sync(&doc);
+        rt.relayout(&doc, rect(0.0, 0.0, 400.0, 300.0));
+        rt.canvas(&id).unwrap().active_tool = ui_widgets::CanvasTool::Brush;
+        let pos = Vec2::new(150.0, 150.0);
+        assert!(rt.pointer_down(&doc, pos, PointerButton::Primary, &PointerState::default()));
+        assert!(rt.pointer_up(&doc, pos, PointerButton::Primary));
+        let count = |rt: &mut DesignRuntime| match &rt.canvas(&id).unwrap().kind {
+            ui_widgets::CanvasHostKind::Creative2D { strokes, .. } => strokes.len(),
+            _ => 0,
+        };
+        assert_eq!(count(&mut rt), 1);
+        assert!(rt.key_down(&doc, Key::Character('z'), Modifiers::CTRL));
+        assert_eq!(count(&mut rt), 0);
+        assert!(rt.key_down(&doc, Key::Character('y'), Modifiers::CTRL));
+        assert_eq!(count(&mut rt), 1);
+        rt.clear_canvas_history(&id);
+        assert!(!rt.key_down(&doc, Key::Character('z'), Modifiers::CTRL));
+    }
+
+    #[test]
+    fn tracked_geometry_updates_visibility_and_falls_back_for_missed_revisions() {
+        let mut doc = DesignDocument::new("Tracked", 800.0, 600.0);
+        let parent = doc.add(DesignKind::Panel, "Parent", rect(10.0, 10.0, 100.0, 100.0));
+        let child = doc.add(DesignKind::Label, "Child", rect(5.0, 5.0, 40.0, 20.0));
+        doc.find_mut(&child).unwrap().parent = Some(parent);
+        doc.add(DesignKind::Label, "Other", rect(300.0, 10.0, 50.0, 20.0));
+        let mut doc = VersionedDesignDocument::new(doc);
+        let mut rt = DesignRuntime::new();
+        let mut buf = CommandBuffer::new();
+        let bounds = rect(0.0, 0.0, 800.0, 600.0);
+        let ptr = PointerState::default();
+        let pal = ThemePalette::dark();
+        rt.render_versioned(&doc, &mut buf, bounds, &ptr, &pal);
+        assert_eq!(rt.prepared_visible, vec![0, 1, 2]);
+        doc.set_element_bounds(0, rect(900.0, 10.0, 100.0, 100.0));
+        rt.render_versioned(&doc, &mut buf, bounds, &ptr, &pal);
+        assert_eq!(rt.last_layout_nodes(), 2);
+        assert_eq!(rt.prepared_visible, vec![2]);
+        doc.set_element_bounds(0, rect(10.0, 10.0, 100.0, 100.0));
+        doc.set_element_bounds(2, rect(900.0, 10.0, 50.0, 20.0));
+        rt.render_versioned(&doc, &mut buf, bounds, &ptr, &pal);
+        assert_eq!(rt.prepared_visible, vec![0, 1]);
+        assert_eq!(rt.last_layout_nodes(), 3);
+    }
+
+    #[test]
+    fn dirty_subtree_matches_fresh_layout_and_skips_unrelated_branches() {
+        let mut doc = DesignDocument::new("Forest", 800.0, 600.0);
+        let a = doc.add(DesignKind::Panel, "A", rect(10.0, 10.0, 200.0, 200.0));
+        let b = doc.add(DesignKind::Panel, "B", rect(300.0, 10.0, 200.0, 200.0));
+        let child = doc.add(DesignKind::Label, "Child", rect(5.0, 5.0, 50.0, 20.0));
+        doc.find_mut(&child).unwrap().parent = Some(a.clone());
+        for _ in 0..1000 {
+            let id = doc.add(DesignKind::Label, "Other", rect(0.0, 0.0, 10.0, 10.0));
+            doc.find_mut(&id).unwrap().parent = Some(b.clone());
+        }
+        let bounds = rect(0.0, 0.0, 800.0, 600.0);
+        let mut rt = DesignRuntime::new();
+        rt.relayout(&doc, bounds);
+        assert_eq!(rt.last_layout_nodes(), 1003);
+        doc.find_mut(&a).unwrap().bounds = rect(50.0, 50.0, 220.0, 220.0);
+        rt.relayout(&doc, bounds);
+        assert_eq!(rt.last_layout_nodes(), 2);
+        let mut fresh = DesignRuntime::new();
+        fresh.relayout(&doc, bounds);
+        assert_eq!(rt.computed, fresh.computed);
+        doc.find_mut(&a).unwrap().parent = Some(child.clone());
+        rt.relayout(&doc, bounds);
+        assert!(rt.component_bounds(&a).is_none());
+        assert!(rt.component_bounds(&child).is_none());
+        assert!(rt.component_bounds(&b).is_some());
+    }
+
+    #[test]
+    fn layout_cache_invalidates_on_document_and_window_resize() {
+        let mut doc = DesignDocument::new("Resize", 800.0, 600.0);
+        let id = doc.add(DesignKind::Label, "Label", rect(10.0, 20.0, 100.0, 30.0));
+        let mut rt = DesignRuntime::new();
+        rt.relayout(&doc, rect(0.0, 0.0, 800.0, 600.0));
+        assert_eq!(
+            rt.component_bounds(&id),
+            Some(rect(10.0, 20.0, 100.0, 30.0))
+        );
+        rt.relayout(&doc, rect(0.0, 0.0, 1600.0, 1200.0));
+        assert_eq!(
+            rt.component_bounds(&id),
+            Some(rect(20.0, 40.0, 200.0, 60.0))
+        );
+        doc.width = 1600.0;
+        rt.relayout(&doc, rect(0.0, 0.0, 1600.0, 1200.0));
+        assert_eq!(
+            rt.component_bounds(&id),
+            Some(rect(10.0, 20.0, 100.0, 30.0))
+        );
+    }
+
+    #[test]
+    fn focus_and_capture_are_released_on_hidden_component() {
+        let mut doc = DesignDocument::new("Lifecycle", 800.0, 600.0);
+        let id = doc.add(
+            DesignKind::TextInput,
+            "Input",
+            rect(10.0, 10.0, 120.0, 30.0),
+        );
+        let mut rt = DesignRuntime::new();
+        rt.sync(&doc);
+        rt.relayout(&doc, rect(0.0, 0.0, 800.0, 600.0));
+        let pos = Vec2::new(20.0, 20.0);
+        assert!(rt.pointer_down(&doc, pos, PointerButton::Primary, &PointerState::default()));
+        assert!(rt.ime(&doc, ImeEvent::Preedit("বা".into(), None)));
+        assert!(!rt.pointer_up(&doc, pos, PointerButton::Secondary));
+        assert_eq!(rt.pressed_button, Some(PointerButton::Primary));
+        doc.find_mut(&id).unwrap().visible = false;
+        rt.sync(&doc);
+        assert!(rt.focused.is_none());
+        assert!(rt.composition.is_none());
+        assert!(rt.pressed.is_none());
+        assert!(!rt.pointer_up(&doc, pos, PointerButton::Primary));
+    }
+
+    #[test]
+    fn tab_navigation_wraps_and_caret_motion_does_not_emit_changes() {
+        let mut doc = DesignDocument::new("Events", 800.0, 600.0);
+        let a = doc.add(DesignKind::TextInput, "A", rect(10.0, 10.0, 120.0, 30.0));
+        let b = doc.add(DesignKind::Button, "B", rect(10.0, 50.0, 120.0, 30.0));
+        let mut rt = DesignRuntime::new();
+        rt.sync(&doc);
+        assert!(rt.key_down(&doc, Key::Tab, Modifiers::NONE));
+        assert_eq!(rt.focused.as_deref(), Some(a.as_str()));
+        rt.set_text_by_id(&doc, &a, "abc").unwrap();
+        let mut events = Vec::new();
+        rt.drain_events_into(&mut events);
+        assert_eq!(events.len(), 1);
+        assert!(rt.key_down(&doc, Key::ArrowLeft, Modifiers::NONE));
+        assert!(rt.events.is_empty());
+        assert!(rt.key_down(&doc, Key::Tab, Modifiers::SHIFT));
+        assert_eq!(rt.focused.as_deref(), Some(b.as_str()));
+        assert!(rt.key_down(&doc, Key::Tab, Modifiers::NONE));
+        assert_eq!(rt.focused.as_deref(), Some(a.as_str()));
+    }
+
+    #[test]
+    fn late_factory_registration_replaces_only_target_instance() {
+        struct Custom;
+        impl DesignWidget for Custom {
+            fn render(
+                &mut self,
+                _: &mut CommandBuffer,
+                _: Rect,
+                _: &PointerState,
+                _: &ThemePalette,
+            ) {
+            }
+        }
+        let mut doc = DesignDocument::new("Factory", 800.0, 600.0);
+        let id = doc.add(DesignKind::Viewport, "View", rect(0.0, 0.0, 100.0, 100.0));
+        let mut rt = DesignRuntime::new();
+        rt.sync(&doc);
+        assert!(rt.canvas(&id).is_some());
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = Arc::clone(&count);
+        rt.registry.register_id(&id, move || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Box::new(Custom)
+        });
+        rt.sync(&doc);
+        rt.sync(&doc);
+        assert!(rt.canvas(&id).is_none());
+        assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 1);
+        doc.elements.clear();
+        rt.sync(&doc);
+        assert!(rt.instances.is_empty());
+        assert!(rt.active_factories.is_empty());
+    }
+
     #[test]
     fn same_agent_and_mouse_event_channel_with_ime() {
         let mut doc = DesignDocument::new("Test", 800.0, 600.0);

@@ -553,3 +553,54 @@ fn group_frames_draw_behind_nodes_with_their_title() {
         .expect("a node title is drawn");
     assert!(title < first_node, "frames are drawn before (behind) nodes");
 }
+
+#[test]
+fn connection_index_culls_offscreen_curves_without_changing_visible_wires() {
+    use super::render::{render_connections_visible, render_connections_with};
+    use super::types::PinColors;
+    use ui_render::{CommandBuffer, DrawCommand};
+    let mut editor = NodeEditor::default();
+    let mut expected = CommandBuffer::new();
+    let view = (Vec2::ZERO, 1.0, Vec2::ZERO);
+    let palette = ThemePalette::dark();
+    let colors = PinColors::new();
+    render_connections_with(
+        &mut expected,
+        &editor.nodes,
+        &editor.connections,
+        view,
+        &palette,
+        &colors,
+    );
+    assert!(!expected.is_empty());
+    let viewport = Rect::from_min_size(Vec2::new(-1000.0, -1000.0), Vec2::new(10000.0, 10000.0));
+    let mut buf = CommandBuffer::new();
+    render_connections_visible(
+        &mut buf,
+        &editor.nodes,
+        &editor.connections,
+        view,
+        &palette,
+        &colors,
+        Some(viewport),
+    );
+    assert_eq!(buf.len(), expected.len());
+    assert!(buf
+        .commands()
+        .iter()
+        .all(|c| matches!(c, DrawCommand::CubicBezier { .. })));
+    for node in &mut editor.nodes {
+        node.pos = node.pos + Vec2::new(100000.0, 100000.0);
+    }
+    buf.clear();
+    render_connections_visible(
+        &mut buf,
+        &editor.nodes,
+        &editor.connections,
+        view,
+        &palette,
+        &colors,
+        Some(viewport),
+    );
+    assert!(buf.is_empty());
+}

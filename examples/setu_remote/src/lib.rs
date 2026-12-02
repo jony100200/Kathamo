@@ -85,12 +85,31 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(Vec2::new(x, y), Vec2::new(w.max(1.0), h.max(1.0)))
 }
 
-fn text(buf: &mut CommandBuffer, value: &str, x: f32, y: f32, size: f32, color: Color, strong: bool) {
-    buf.push(DrawCommand::Text { text: value.to_owned(), pos: Vec2::new(x, y), size, color, strong });
+fn text(
+    buf: &mut CommandBuffer,
+    value: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    color: Color,
+    strong: bool,
+) {
+    buf.push(DrawCommand::Text {
+        text: value.to_owned(),
+        pos: Vec2::new(x, y),
+        size,
+        color,
+        strong,
+    });
 }
 
 fn panel(buf: &mut CommandBuffer, r: Rect, fill: Color, edge: Color, radius: f32) {
-    buf.push(DrawCommand::Rect { rect: r, fill, radius: CornerRadius::same(radius), stroke: Stroke::new(1.0, edge) });
+    buf.push(DrawCommand::Rect {
+        rect: r,
+        fill,
+        radius: CornerRadius::same(radius),
+        stroke: Stroke::new(1.0, edge),
+    });
 }
 
 /// Breaks text into lines of at most `width` characters (rough monospace fit).
@@ -138,17 +157,37 @@ impl Layout {
             let tools = rect(x, top, w, list_h);
             let result = rect(x, top + list_h + 10.0, w, avail - list_h - 10.0);
             let close = rect(result.max.x - 52.0, result.min.y + 4.0, 48.0, 36.0);
-            Self { url, token, connect, status_y, tools, result: Some(result), result_close: Some(close) }
+            Self {
+                url,
+                token,
+                connect,
+                status_y,
+                tools,
+                result: Some(result),
+                result_close: Some(close),
+            }
         } else {
             let tools = rect(x, top, w, avail);
-            Self { url, token, connect, status_y, tools, result: None, result_close: None }
+            Self {
+                url,
+                token,
+                connect,
+                status_y,
+                tools,
+                result: None,
+                result_close: None,
+            }
         }
     }
 }
 
 impl SetuRemote {
     fn layout(&self, ctx: &AppContext) -> Layout {
-        let has_result = self.shared.lock().map(|s| s.result.is_some()).unwrap_or(false);
+        let has_result = self
+            .shared
+            .lock()
+            .map(|s| s.result.is_some())
+            .unwrap_or(false);
         Layout::of(ctx.safe_bounds(), has_result)
     }
 
@@ -157,8 +196,12 @@ impl SetuRemote {
     }
 
     fn load_settings(&mut self) {
-        let Some(path) = self.settings_path() else { return };
-        let Ok(raw) = std::fs::read_to_string(path) else { return };
+        let Some(path) = self.settings_path() else {
+            return;
+        };
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return;
+        };
         let Ok(v) = raw.parse::<Value>() else { return };
         if let Some(url) = v.get("url").and_then(Value::as_str) {
             self.url = url.to_string();
@@ -170,7 +213,9 @@ impl SetuRemote {
 
     /// Kept in the app's private storage; other apps cannot read it.
     fn save_settings(&self) {
-        let Some(path) = self.settings_path() else { return };
+        let Some(path) = self.settings_path() else {
+            return;
+        };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -205,7 +250,9 @@ impl SetuRemote {
         };
         self.save_settings();
         {
-            let Ok(mut s) = self.shared.lock() else { return };
+            let Ok(mut s) = self.shared.lock() else {
+                return;
+            };
             if s.busy {
                 return;
             }
@@ -224,7 +271,10 @@ impl SetuRemote {
                 match outcome {
                     Ok((name, tools)) => {
                         let safe = tools.iter().filter(|t| t.one_tap_safe()).count();
-                        s.status = format!("Connected to {name}: {} tools, {safe} safe to tap", tools.len());
+                        s.status = format!(
+                            "Connected to {name}: {} tools, {safe} safe to tap",
+                            tools.len()
+                        );
                         s.connected = true;
                         s.tools = tools;
                         s.client = Some(client);
@@ -247,8 +297,12 @@ impl SetuRemote {
     /// Runs one tool on a worker thread, only if it is one-tap safe.
     pub fn run_tool(&mut self, index: usize) {
         let (tool, client) = {
-            let Ok(mut s) = self.shared.lock() else { return };
-            let Some(tool) = s.tools.get(index).cloned() else { return };
+            let Ok(mut s) = self.shared.lock() else {
+                return;
+            };
+            let Some(tool) = s.tools.get(index).cloned() else {
+                return;
+            };
             if !tool.one_tap_safe() {
                 let why = if tool.required.is_empty() {
                     "it can change things on the PC".to_string()
@@ -261,7 +315,9 @@ impl SetuRemote {
             if s.busy {
                 return;
             }
-            let Some(client) = s.client.clone() else { return };
+            let Some(client) = s.client.clone() else {
+                return;
+            };
             s.busy = true;
             s.status = format!("Running {} ...", tool.name);
             (tool, client)
@@ -337,7 +393,13 @@ impl KathamoApp for SetuRemote {
         let l = self.layout(ctx);
         let p = ctx.theme;
         let (status, busy, connected, tools, result) = match self.shared.lock() {
-            Ok(s) => (s.status.clone(), s.busy, s.connected, s.tools.clone(), s.result.clone()),
+            Ok(s) => (
+                s.status.clone(),
+                s.busy,
+                s.connected,
+                s.tools.clone(),
+                s.result.clone(),
+            ),
             Err(_) => ("internal error".into(), false, false, Vec::new(), None),
         };
         let result_lines = l.result.map(|r| self.result_lines(r)).unwrap_or_default();
@@ -345,21 +407,64 @@ impl KathamoApp for SetuRemote {
 
         let x = safe.min.x + 16.0;
         text(buf, "Setu Remote", x, safe.min.y + 14.0, 26.0, p.text, true);
-        text(buf, "Control your PC's Setu from this phone", x, safe.min.y + 50.0, 12.0, p.text_muted, false);
+        text(
+            buf,
+            "Control your PC's Setu from this phone",
+            x,
+            safe.min.y + 50.0,
+            12.0,
+            p.text_muted,
+            false,
+        );
 
         for (field, r, label, value) in [
             (Field::Url, l.url, "Host", self.url.clone()),
-            (Field::Token, l.token, "Token", "•".repeat(self.token.chars().count())),
+            (
+                Field::Token,
+                l.token,
+                "Token",
+                "•".repeat(self.token.chars().count()),
+            ),
         ] {
             let focused = self.focus == Some(field);
-            panel(buf, r, p.elevated, if focused { p.accent } else { p.border }, 12.0);
-            text(buf, label, r.min.x + 12.0, r.min.y + 6.0, 10.0, p.text_muted, false);
-            let shown = if value.is_empty() && field == Field::Token { "none (Setu on this PC needs none)".to_string() } else { value };
+            panel(
+                buf,
+                r,
+                p.elevated,
+                if focused { p.accent } else { p.border },
+                12.0,
+            );
+            text(
+                buf,
+                label,
+                r.min.x + 12.0,
+                r.min.y + 6.0,
+                10.0,
+                p.text_muted,
+                false,
+            );
+            let shown = if value.is_empty() && field == Field::Token {
+                "none (Setu on this PC needs none)".to_string()
+            } else {
+                value
+            };
             let max_chars = ((r.width() - 30.0) / 7.4) as usize;
             let count = shown.chars().count();
-            let visible: String = if count > max_chars { shown.chars().skip(count - max_chars).collect() } else { shown };
+            let visible: String = if count > max_chars {
+                shown.chars().skip(count - max_chars).collect()
+            } else {
+                shown
+            };
             let muted = field == Field::Token && self.token.is_empty();
-            text(buf, &visible, r.min.x + 12.0, r.min.y + 22.0, 14.0, if muted { p.text_muted } else { p.text }, false);
+            text(
+                buf,
+                &visible,
+                r.min.x + 12.0,
+                r.min.y + 22.0,
+                14.0,
+                if muted { p.text_muted } else { p.text },
+                false,
+            );
             if focused {
                 let cx = r.min.x + 12.0 + visible.chars().count().min(max_chars) as f32 * 7.4 + 1.0;
                 buf.push(DrawCommand::Rect {
@@ -372,17 +477,48 @@ impl KathamoApp for SetuRemote {
         }
 
         let c = l.connect;
-        let label = if busy { "Working ..." } else if connected { "Reconnect" } else { "Connect" };
-        panel(buf, c, if busy { p.border } else { p.accent }, p.accent_hover, 14.0);
-        text(buf, label, c.min.x + 16.0, c.min.y + 15.0, 16.0, p.canvas, true);
+        let label = if busy {
+            "Working ..."
+        } else if connected {
+            "Reconnect"
+        } else {
+            "Connect"
+        };
+        panel(
+            buf,
+            c,
+            if busy { p.border } else { p.accent },
+            p.accent_hover,
+            14.0,
+        );
+        text(
+            buf,
+            label,
+            c.min.x + 16.0,
+            c.min.y + 15.0,
+            16.0,
+            p.canvas,
+            true,
+        );
         let status_color = if connected { p.text } else { p.text_muted };
-        let status_short: String = status.chars().take(((safe.width() - 32.0) / 6.4) as usize).collect();
+        let status_short: String = status
+            .chars()
+            .take(((safe.width() - 32.0) / 6.4) as usize)
+            .collect();
         text(buf, &status_short, x, l.status_y, 11.0, status_color, false);
 
         let list = l.tools;
         panel(buf, list, p.surface, p.border, 14.0);
         if tools.is_empty() {
-            text(buf, "Connect to see what the PC lets you do.", list.min.x + 16.0, list.min.y + 18.0, 12.0, p.text_muted, false);
+            text(
+                buf,
+                "Connect to see what the PC lets you do.",
+                list.min.x + 16.0,
+                list.min.y + 18.0,
+                12.0,
+                p.text_muted,
+                false,
+            );
         }
         buf.push(DrawCommand::ClipPush { rect: list });
         for (i, tool) in tools.iter().enumerate() {
@@ -398,7 +534,15 @@ impl KathamoApp for SetuRemote {
                 });
             }
             let safe_tool = tool.one_tap_safe();
-            text(buf, &tool.name, list.min.x + 16.0, y + 10.0, 14.0, if safe_tool { p.text } else { p.text_muted }, true);
+            text(
+                buf,
+                &tool.name,
+                list.min.x + 16.0,
+                y + 10.0,
+                14.0,
+                if safe_tool { p.text } else { p.text_muted },
+                true,
+            );
             let hint = if safe_tool {
                 "Tap to run (read-only)".to_string()
             } else if !tool.required.is_empty() && tool.read_only {
@@ -406,14 +550,40 @@ impl KathamoApp for SetuRemote {
             } else {
                 "Not marked read-only: PC only".to_string()
             };
-            text(buf, &hint, list.min.x + 16.0, y + 31.0, 10.5, if safe_tool { p.accent } else { p.text_muted }, false);
+            text(
+                buf,
+                &hint,
+                list.min.x + 16.0,
+                y + 31.0,
+                10.5,
+                if safe_tool { p.accent } else { p.text_muted },
+                false,
+            );
         }
         buf.push(DrawCommand::ClipPop);
 
-        if let (Some(r), Some(close), Some((title, _))) = (l.result, l.result_close, result.as_ref()) {
+        if let (Some(r), Some(close), Some((title, _))) =
+            (l.result, l.result_close, result.as_ref())
+        {
             panel(buf, r, p.elevated, p.border, 14.0);
-            text(buf, title, r.min.x + 14.0, r.min.y + 12.0, 14.0, p.accent, true);
-            text(buf, "Close", close.min.x + 4.0, close.min.y + 10.0, 12.0, p.text_muted, false);
+            text(
+                buf,
+                title,
+                r.min.x + 14.0,
+                r.min.y + 12.0,
+                14.0,
+                p.accent,
+                true,
+            );
+            text(
+                buf,
+                "Close",
+                close.min.x + 4.0,
+                close.min.y + 10.0,
+                12.0,
+                p.text_muted,
+                false,
+            );
             let body = rect(r.min.x, r.min.y + 40.0, r.width(), r.height() - 44.0);
             buf.push(DrawCommand::ClipPush { rect: body });
             for (i, line) in result_lines.iter().enumerate() {
@@ -463,12 +633,14 @@ impl KathamoApp for SetuRemote {
         let l = self.layout(ctx);
         if let Some(r) = l.result {
             if r.contains(pos) {
-                self.result_scroll = (self.result_scroll - delta.y * 20.0).clamp(0.0, self.result_max_scroll(r));
+                self.result_scroll =
+                    (self.result_scroll - delta.y * 20.0).clamp(0.0, self.result_max_scroll(r));
                 return true;
             }
         }
         if l.tools.contains(pos) {
-            self.list_scroll = (self.list_scroll - delta.y * 20.0).clamp(0.0, self.tools_max_scroll(l.tools));
+            self.list_scroll =
+                (self.list_scroll - delta.y * 20.0).clamp(0.0, self.tools_max_scroll(l.tools));
             return true;
         }
         false
@@ -536,7 +708,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
-    fn runner(dir: Option<std::path::PathBuf>, wakes: Arc<AtomicUsize>) -> HeadlessAppRunner<SetuRemote> {
+    fn runner(
+        dir: Option<std::path::PathBuf>,
+        wakes: Arc<AtomicUsize>,
+    ) -> HeadlessAppRunner<SetuRemote> {
         let waker = UiWaker::new(move || {
             wakes.fetch_add(1, Ordering::SeqCst);
         });
@@ -553,12 +728,17 @@ mod tests {
         assert_eq!(r.app.focus, Some(Field::Token));
         assert!(r.ctx.text_input_wanted());
         r.app.handle_text_input("ab\u{8}c", &mut r.ctx);
-        r.app.handle_key_down(Key::Backspace, Modifiers::NONE, &mut r.ctx);
+        r.app
+            .handle_key_down(Key::Backspace, Modifiers::NONE, &mut r.ctx);
         assert_eq!(r.app.token, "ab");
-        assert!(r.app.handle_key_down(Key::Custom("Back".into()), Modifiers::NONE, &mut r.ctx));
+        assert!(r
+            .app
+            .handle_key_down(Key::Custom("Back".into()), Modifiers::NONE, &mut r.ctx));
         assert!(!r.ctx.text_input_wanted());
         // Nothing left to close: Back goes to the system and leaves the app.
-        assert!(!r.app.handle_key_down(Key::Custom("Back".into()), Modifiers::NONE, &mut r.ctx));
+        assert!(!r
+            .app
+            .handle_key_down(Key::Custom("Back".into()), Modifiers::NONE, &mut r.ctx));
     }
 
     #[test]
@@ -573,7 +753,10 @@ mod tests {
     /// A tiny fake Setu: answers `n` MCP requests from canned replies by method.
     fn fake_setu(n: usize) -> (String, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://127.0.0.1:{}/mcp", listener.local_addr().unwrap().port());
+        let url = format!(
+            "http://127.0.0.1:{}/mcp",
+            listener.local_addr().unwrap().port()
+        );
         let handle = std::thread::spawn(move || {
             let mut seen = Vec::new();
             for _ in 0..n {
@@ -626,7 +809,10 @@ mod tests {
     fn wait_idle(app: &SetuRemote) {
         let start = Instant::now();
         while app.shared.lock().unwrap().busy {
-            assert!(start.elapsed() < Duration::from_secs(10), "worker never finished");
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "worker never finished"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -653,7 +839,13 @@ mod tests {
 
         // The command runner is refused locally; no request reaches the host.
         r.app.run_tool(1);
-        assert!(r.app.shared.lock().unwrap().status.contains("stays on the PC"));
+        assert!(r
+            .app
+            .shared
+            .lock()
+            .unwrap()
+            .status
+            .contains("stays on the PC"));
         r.app.run_tool(0);
         wait_idle(&r.app);
         let result = r.app.shared.lock().unwrap().result.clone();
@@ -661,12 +853,19 @@ mod tests {
 
         let requests = host.join().unwrap();
         assert_eq!(requests.len(), 3);
-        assert!(requests.iter().all(|q| q.contains("Authorization: Bearer t0k")));
-        assert!(!requests.iter().any(|q| q.contains("run_terminal_command\",\"arguments")));
+        assert!(requests
+            .iter()
+            .all(|q| q.contains("Authorization: Bearer t0k")));
+        assert!(!requests
+            .iter()
+            .any(|q| q.contains("run_terminal_command\",\"arguments")));
 
         // Settings survive a restart.
         let r2 = runner(Some(dir.clone()), Arc::default());
-        assert_eq!((r2.app.url.as_str(), r2.app.token.as_str()), (url.as_str(), "t0k"));
+        assert_eq!(
+            (r2.app.url.as_str(), r2.app.token.as_str()),
+            (url.as_str(), "t0k")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

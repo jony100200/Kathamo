@@ -1,5 +1,7 @@
 //! Infinite 2D pan/zoom canvas viewport with coordinate transformation and spatial grid.
 
+use crate::viewport::ViewportTransform;
+
 use crate::theme::ThemePalette;
 use ui_core::{Color, CornerRadius, Rect, Stroke, Vec2};
 use ui_render::{CommandBuffer, DrawCommand};
@@ -45,29 +47,30 @@ impl Default for InfiniteCanvas {
 }
 
 impl InfiniteCanvas {
+    pub fn transform(&self, viewport_origin: Vec2) -> ViewportTransform {
+        ViewportTransform::new(viewport_origin, self.pan, self.zoom)
+    }
+
     pub fn world_to_screen(&self, world: Vec2, viewport_origin: Vec2) -> Vec2 {
-        Vec2::new(
-            viewport_origin.x + (world.x + self.pan.x) * self.zoom,
-            viewport_origin.y + (world.y + self.pan.y) * self.zoom,
-        )
+        self.transform(viewport_origin).world_to_screen(world)
     }
 
     pub fn screen_to_world(&self, screen: Vec2, viewport_origin: Vec2) -> Vec2 {
-        Vec2::new(
-            (screen.x - viewport_origin.x) / self.zoom - self.pan.x,
-            (screen.y - viewport_origin.y) / self.zoom - self.pan.y,
-        )
+        self.transform(viewport_origin).screen_to_world(screen)
     }
 
     pub fn zoom_at(&mut self, factor: f32, anchor_screen: Vec2, viewport_origin: Vec2) {
-        let before_world = self.screen_to_world(anchor_screen, viewport_origin);
-        self.zoom = (self.zoom * factor).clamp(0.1, 10.0);
-        let after_world = self.screen_to_world(anchor_screen, viewport_origin);
-        self.pan = self.pan + (after_world - before_world);
+        let mut transform = self.transform(viewport_origin);
+        transform.zoom_at(factor, anchor_screen, 0.1, 10.0);
+        self.pan = transform.pan;
+        self.zoom = transform.zoom;
     }
 
     pub fn pan_by(&mut self, delta_screen: Vec2) {
-        self.pan = self.pan + delta_screen * (1.0 / self.zoom);
+        let mut transform = self.transform(Vec2::ZERO);
+        transform.pan_by(delta_screen);
+        self.pan = transform.pan;
+        self.zoom = transform.zoom;
     }
 
     pub fn render(&self, buf: &mut CommandBuffer, viewport: Rect, palette: &ThemePalette) {

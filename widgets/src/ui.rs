@@ -635,7 +635,7 @@ impl<'a> KolponaUi<'a> {
         }
     }
 
-    /// Segmented pill tabs (like Linear / Raycast switcher).
+    /// Segmented pill tabs for switching views.
     pub fn tabs(&mut self, tabs: &[&str], selected: &mut usize) -> Response {
         let height = 28.0;
         let width = match self.direction {
@@ -876,8 +876,19 @@ impl<'a> KolponaUi<'a> {
     }
 
     /// Solves and renders multi-column layout using size constraints (fixed / flex / clamped).
-    pub fn columns<F>(&mut self, height: f32, constraints: &[SizeConstraint], mut f: F)
+    pub fn columns<F>(&mut self, height: f32, constraints: &[SizeConstraint], f: F)
     where
+        F: FnMut(usize, &mut KolponaUi),
+    {
+        self.columns_iter(height, constraints.iter().copied(), f);
+    }
+
+    fn columns_iter<F>(
+        &mut self,
+        height: f32,
+        constraints: impl ExactSizeIterator<Item = SizeConstraint> + Clone,
+        mut f: F,
+    ) where
         F: FnMut(usize, &mut KolponaUi),
     {
         let start_x = self.cursor.x;
@@ -886,27 +897,26 @@ impl<'a> KolponaUi<'a> {
         let container_bounds =
             Rect::from_min_size(Vec2::new(start_x, start_y), Vec2::new(available_w, height));
 
-        let rects = ui_core::layout::resolve_stack_layout(
+        ui_core::layout::visit_stack_layout(
             container_bounds,
             Direction::Horizontal,
             self.item_spacing,
             constraints,
+            |idx, rect| {
+                let mut col_ui = KolponaUi {
+                    cmd_buf: self.cmd_buf,
+                    icon_atlas: self.icon_atlas,
+                    accessibility: self.accessibility.as_deref_mut(),
+                    palette: self.palette,
+                    cursor: Vec2::new(rect.min.x + 4.0, rect.min.y + 4.0),
+                    bounds: rect,
+                    pointer: self.pointer.clone(),
+                    item_spacing: self.item_spacing,
+                    direction: Direction::Vertical,
+                };
+                f(idx, &mut col_ui);
+            },
         );
-
-        for (idx, rect) in rects.into_iter().enumerate() {
-            let mut col_ui = KolponaUi {
-                cmd_buf: self.cmd_buf,
-                icon_atlas: self.icon_atlas,
-                accessibility: self.accessibility.as_deref_mut(),
-                palette: self.palette,
-                cursor: Vec2::new(rect.min.x + 4.0, rect.min.y + 4.0),
-                bounds: rect,
-                pointer: self.pointer.clone(),
-                item_spacing: self.item_spacing,
-                direction: Direction::Vertical,
-            };
-            f(idx, &mut col_ui);
-        }
 
         self.cursor.y += height + self.item_spacing;
     }
@@ -916,9 +926,7 @@ impl<'a> KolponaUi<'a> {
     where
         F: FnMut(usize, &mut KolponaUi),
     {
-        let constraints: Vec<SizeConstraint> =
-            weights.iter().map(|&w| SizeConstraint::Flex(w)).collect();
-        self.columns(height, &constraints, f);
+        self.columns_iter(height, weights.iter().copied().map(SizeConstraint::Flex), f);
     }
 
     /// Solid elevated card container with 1px border.
@@ -961,7 +969,7 @@ impl<'a> KolponaUi<'a> {
         result
     }
 
-    /// Linear / Raycast style glassmorphic card with specular top highlight.
+    /// Glass card with a specular top highlight.
     pub fn glass_card<F, R>(&mut self, height: f32, f: F) -> R
     where
         F: FnOnce(&mut KolponaUi) -> R,

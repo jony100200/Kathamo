@@ -2,6 +2,7 @@
 //! Supports nesting, visibility/lock toggles, reordering, inline renaming, and selection.
 
 use crate::theme::ThemePalette;
+use crate::virtual_list::FixedRows;
 use ui_core::{CornerRadius, Rect, Stroke, TextEditBuffer, Vec2};
 use ui_platform::{PointerButton, PointerState};
 use ui_render::{CommandBuffer, DrawCommand};
@@ -192,13 +193,35 @@ impl HierarchyTree {
         }
     }
 
-    /// Handles pointer clicks and interaction. Returns any emitted event.
+    /// Shared hierarchy row geometry, excluding the fixed toolbar and top padding.
+    pub fn row_geometry(&self, viewport: Rect, scroll_offset: f64) -> FixedRows {
+        FixedRows::new(
+            self.items.len(),
+            30.0,
+            (viewport.height() - 36.0).max(0.0) as f64,
+            scroll_offset,
+        )
+    }
+
+    /// Handles pointer clicks at the default scroll position.
     pub fn handle_mouse_down(
         &mut self,
         pos: Vec2,
         button: PointerButton,
         viewport: Rect,
         ptr: &PointerState,
+    ) -> Option<HierarchyEvent> {
+        self.handle_mouse_down_scrolled(pos, button, viewport, ptr, 0.0)
+    }
+
+    /// Handles pointer clicks using the same scroll geometry as rendering.
+    pub fn handle_mouse_down_scrolled(
+        &mut self,
+        pos: Vec2,
+        button: PointerButton,
+        viewport: Rect,
+        ptr: &PointerState,
+        scroll_offset: f64,
     ) -> Option<HierarchyEvent> {
         if !viewport.contains(pos) || button != PointerButton::Primary {
             return None;
@@ -231,10 +254,13 @@ impl HierarchyTree {
         }
 
         // Items list hit test
-        let mut y = viewport.min.y + toolbar_h + 4.0;
+        let rows = self.row_geometry(viewport, scroll_offset);
+        let local_y = (pos.y - viewport.min.y - toolbar_h - 4.0) as f64;
+        let idx = rows.row_at(local_y)?;
+        let y = viewport.min.y + toolbar_h + 4.0 + rows.row_y(idx);
         let row_h = 28.0;
-
-        for (idx, item) in self.items.iter_mut().enumerate() {
+        {
+            let item = self.items.get_mut(idx)?;
             let row_rect = Rect::from_min_size(
                 Vec2::new(viewport.min.x + 4.0, y),
                 Vec2::new(viewport.width() - 8.0, row_h),
@@ -275,7 +301,6 @@ impl HierarchyTree {
                 }
                 return Some(HierarchyEvent::Selected(id));
             }
-            y += row_h + 2.0;
         }
 
         None
@@ -300,6 +325,16 @@ impl HierarchyTree {
 
     /// Renders the hierarchy tree into the command buffer.
     pub fn render(&self, buf: &mut CommandBuffer, viewport: Rect, palette: &ThemePalette) {
+        self.render_scrolled(buf, viewport, palette, 0.0);
+    }
+
+    pub fn render_scrolled(
+        &self,
+        buf: &mut CommandBuffer,
+        viewport: Rect,
+        palette: &ThemePalette,
+        scroll_offset: f64,
+    ) {
         buf.push(DrawCommand::ClipPush { rect: viewport });
 
         // Background
@@ -376,10 +411,17 @@ impl HierarchyTree {
         });
 
         // Layer rows
-        let mut y = viewport.min.y + toolbar_h + 4.0;
+        let rows = self.row_geometry(viewport, scroll_offset);
         let row_h = 28.0;
+        let content = Rect::from_min_size(
+            viewport.min + Vec2::new(0.0, toolbar_h + 4.0),
+            Vec2::new(viewport.width(), rows.viewport_height as f32),
+        );
+        buf.push(DrawCommand::ClipPush { rect: content });
 
-        for item in &self.items {
+        for index in rows.visible(0) {
+            let item = &self.items[index];
+            let y = content.min.y + rows.row_y(index);
             let row_rect = Rect::from_min_size(
                 Vec2::new(viewport.min.x + 4.0, y),
                 Vec2::new(viewport.width() - 8.0, row_h),
@@ -452,17 +494,17 @@ impl HierarchyTree {
                     strong: true,
                 });
             } else {
-                buf.push(DrawCommand::Text {
-                    text: item.name.clone(),
-                    pos: Vec2::new(name_x, row_rect.min.y + 7.0),
-                    size: 12.0,
-                    color: if item.visible {
+                buf.push_text(
+                    &item.name,
+                    Vec2::new(name_x, row_rect.min.y + 7.0),
+                    12.0,
+                    if item.visible {
                         palette.text
                     } else {
                         palette.text_muted
                     },
-                    strong: is_sel,
-                });
+                    is_sel,
+                );
             }
 
             // Opacity readout on right
@@ -474,10 +516,8 @@ impl HierarchyTree {
                 color: palette.text_muted,
                 strong: false,
             });
-
-            y += row_h + 2.0;
         }
-
+        buf.push(DrawCommand::ClipPop);
         buf.push(DrawCommand::ClipPop);
     }
 }
@@ -486,6 +526,40 @@ impl HierarchyTree {
 mod tests {
     use super::*;
     use ui_themes::ThemePalette;
+
+    #[test]
+    fn large_hierarchy_hit_uses_scrolled_row() {
+        let mut tree = HierarchyTree::with_items(
+            (0..100_000)
+                .map(|i| HierarchyItem::new(i.to_string(), "Layer"))
+                .collect(),
+        );
+        let viewport = Rect::from_min_size(Vec2::ZERO, Vec2::new(300.0, 336.0));
+        let offset = 50_000.0 * 30.0;
+        assert_eq!(
+            tree.row_geometry(viewport, offset).visible(0),
+            50_000..50_010
+        );
+        let mut commands = CommandBuffer::new();
+        tree.render_scrolled(&mut commands, viewport, &ThemePalette::dark(), offset);
+        let row_labels = commands
+            .commands()
+            .iter()
+            .filter(|cmd| matches!(cmd, DrawCommand::Text { text, .. } if text == "Layer"))
+            .count();
+        assert_eq!(row_labels, 10);
+        assert!(commands.len() < 100);
+        assert_eq!(
+            tree.handle_mouse_down_scrolled(
+                Vec2::new(100.0, 45.0),
+                PointerButton::Primary,
+                viewport,
+                &PointerState::default(),
+                offset
+            ),
+            Some(HierarchyEvent::Selected("50000".into()))
+        );
+    }
 
     #[test]
     fn test_hierarchy_tree_layer_management() {

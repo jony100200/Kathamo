@@ -64,10 +64,26 @@ pub fn resolve_stack_layout(
     gap: f32,
     items: &[SizeConstraint],
 ) -> Vec<Rect> {
-    if items.is_empty() {
-        return Vec::new();
-    }
+    let mut results = Vec::with_capacity(items.len());
+    visit_stack_layout(bounds, direction, gap, items.iter().copied(), |_, rect| {
+        results.push(rect);
+    });
+    results
+}
 
+/// Visit stack rectangles in order without allocating an intermediate collection.
+/// The iterator is traversed twice: once for sizing and once for placement.
+pub fn visit_stack_layout(
+    bounds: Rect,
+    direction: Direction,
+    gap: f32,
+    items: impl ExactSizeIterator<Item = SizeConstraint> + Clone,
+    mut visit: impl FnMut(usize, Rect),
+) {
+    if items.len() == 0 {
+        return;
+    }
+    let gap = if gap.is_finite() { gap } else { 0.0 };
     let total_main = match direction {
         Direction::Horizontal => bounds.width(),
         Direction::Vertical => bounds.height(),
@@ -81,35 +97,22 @@ pub fn resolve_stack_layout(
     let mut fixed_sum = 0.0_f32;
     let mut flex_weight_sum = 0.0_f32;
 
-    for item in items {
-        match *item {
-            SizeConstraint::Fixed(s) => fixed_sum += s.max(0.0),
-            SizeConstraint::Clamped { preferred, .. } => fixed_sum += preferred.max(0.0),
-            SizeConstraint::Flex(w) => flex_weight_sum += w.max(0.0),
-            SizeConstraint::Auto => fixed_sum += 32.0, // sensible default
+    for item in items.clone() {
+        match item {
+            SizeConstraint::Flex(w) => flex_weight_sum += finite_nonnegative(w),
+            _ => fixed_sum += fixed_main_size(item),
         }
     }
 
     let remaining_main = (total_main - fixed_sum - gap_total).max(0.0);
     let mut current_offset = 0.0_f32;
-    let mut results = Vec::with_capacity(items.len());
-
-    for item in items {
-        let item_main_size = match *item {
-            SizeConstraint::Fixed(s) => s.max(0.0),
-            SizeConstraint::Clamped {
-                min,
-                preferred,
-                max,
-            } => preferred.clamp(min.max(0.0), max.max(min)),
-            SizeConstraint::Flex(w) => {
-                if flex_weight_sum > 0.0 {
-                    (remaining_main * (w.max(0.0) / flex_weight_sum)).max(0.0)
-                } else {
-                    0.0
-                }
+    for (index, item) in items.enumerate() {
+        let item_main_size = match item {
+            SizeConstraint::Flex(w) if flex_weight_sum > 0.0 => {
+                remaining_main * (finite_nonnegative(w) / flex_weight_sum)
             }
-            SizeConstraint::Auto => 32.0,
+            SizeConstraint::Flex(_) => 0.0,
+            _ => fixed_main_size(item),
         };
 
         let rect = match direction {
@@ -123,11 +126,38 @@ pub fn resolve_stack_layout(
             ),
         };
 
-        results.push(rect);
+        visit(index, rect);
         current_offset += item_main_size + gap;
     }
+}
 
-    results
+fn finite_nonnegative(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+fn fixed_main_size(item: SizeConstraint) -> f32 {
+    match item {
+        SizeConstraint::Fixed(value) => finite_nonnegative(value),
+        SizeConstraint::Clamped {
+            min,
+            preferred,
+            max,
+        } => {
+            let min = finite_nonnegative(min);
+            let max = if max == f32::INFINITY {
+                max
+            } else {
+                finite_nonnegative(max).max(min)
+            };
+            finite_nonnegative(preferred).clamp(min, max)
+        }
+        SizeConstraint::Auto => 32.0,
+        SizeConstraint::Flex(_) => 0.0,
+    }
 }
 
 /// Grid geometry independent of the renderer. Rows accept the same constraints as
@@ -144,7 +174,7 @@ pub fn resolve_grid_layout(
         return Vec::new();
     }
     let cols = columns.max(1).min(item_count);
-    let rows = (item_count + cols - 1) / cols;
+    let rows = item_count.div_ceil(cols);
     let gx = if column_gap.is_finite() {
         column_gap.max(0.0)
     } else {
@@ -156,25 +186,22 @@ pub fn resolve_grid_layout(
         0.0
     };
     let width = ((bounds.width().max(0.0) - gx * (cols - 1) as f32) / cols as f32).max(0.0);
-    let mut sizes = Vec::with_capacity(rows);
-    for i in 0..rows {
-        sizes.push(
-            row_sizes
-                .get(i)
-                .copied()
-                .unwrap_or(SizeConstraint::Flex(1.0)),
-        );
-    }
-    let rows = resolve_stack_layout(bounds, Direction::Vertical, gy, &sizes);
+    let sizes = (0..rows).map(|i| {
+        row_sizes
+            .get(i)
+            .copied()
+            .unwrap_or(SizeConstraint::Flex(1.0))
+    });
     let mut cells = Vec::with_capacity(item_count);
-    for i in 0..item_count {
-        let col = i % cols;
-        let row = i / cols;
-        cells.push(Rect::from_min_size(
-            Vec2::new(bounds.min.x + col as f32 * (width + gx), rows[row].min.y),
-            Vec2::new(width, rows[row].height()),
-        ));
-    }
+    visit_stack_layout(bounds, Direction::Vertical, gy, sizes, |row, rect| {
+        let count = cols.min(item_count - row * cols);
+        for col in 0..count {
+            cells.push(Rect::from_min_size(
+                Vec2::new(bounds.min.x + col as f32 * (width + gx), rect.min.y),
+                Vec2::new(width, rect.height()),
+            ));
+        }
+    });
     cells
 }
 
@@ -245,6 +272,74 @@ mod tests {
         assert_eq!(rects[1].width(), 180.0);
         assert_eq!(rects[2].width(), 50.0);
     }
+    #[test]
+    fn clamped_sizes_reserve_actual_space_and_do_not_panic() {
+        let b = Rect::from_min_size(Vec2::ZERO, Vec2::new(300.0, 40.0));
+        let items = [
+            SizeConstraint::Clamped {
+                min: 60.0,
+                preferred: 20.0,
+                max: 100.0,
+            },
+            SizeConstraint::Clamped {
+                min: -10.0,
+                preferred: 50.0,
+                max: -5.0,
+            },
+            SizeConstraint::Flex(1.0),
+        ];
+        let rects = resolve_stack_layout(b, Direction::Horizontal, 10.0, &items);
+        assert_eq!(rects[0].width(), 60.0);
+        assert_eq!(rects[1].width(), 0.0);
+        assert_eq!(rects[2].width(), 220.0);
+        assert_eq!(rects[2].max.x, b.max.x);
+    }
+
+    #[test]
+    fn streamed_grid_matches_explicit_rows() {
+        let b = Rect::from_min_size(Vec2::new(11.0, 19.0), Vec2::new(315.0, 200.0));
+        let row_sizes = [SizeConstraint::Fixed(40.0), SizeConstraint::Flex(2.0)];
+        let rows = resolve_stack_layout(
+            b,
+            Direction::Vertical,
+            7.0,
+            &[row_sizes[0], row_sizes[1], SizeConstraint::Flex(1.0)],
+        );
+        let cells = resolve_grid_layout(b, 3, 4.0, 7.0, &row_sizes, 7);
+        assert_eq!(cells.len(), 7);
+        for (index, cell) in cells.iter().enumerate() {
+            let row = rows[index / 3];
+            assert_eq!(cell.min.y, row.min.y);
+            assert_eq!(cell.height(), row.height());
+            assert!((cell.min.x - (11.0 + (index % 3) as f32 * (307.0 / 3.0 + 4.0))).abs() < 0.001);
+        }
+        assert!(resolve_grid_layout(b, 0, 0.0, 0.0, &[], 0).is_empty());
+    }
+
+    #[test]
+    fn visitor_matches_collected_stack() {
+        let b = Rect::from_min_size(Vec2::new(3.0, 5.0), Vec2::new(320.0, 180.0));
+        let items = [
+            SizeConstraint::Auto,
+            SizeConstraint::Flex(2.0),
+            SizeConstraint::Fixed(12.0),
+        ];
+        let mut actual = [Rect::ZERO; 3];
+        visit_stack_layout(
+            b,
+            Direction::Vertical,
+            4.0,
+            items.iter().copied(),
+            |i, rect| {
+                actual[i] = rect;
+            },
+        );
+        assert_eq!(
+            actual.as_slice(),
+            resolve_stack_layout(b, Direction::Vertical, 4.0, &items)
+        );
+    }
+
     #[test]
     fn grid_and_wrap_respect_resizing() {
         let b = Rect::from_min_size(Vec2::ZERO, Vec2::new(320.0, 200.0));

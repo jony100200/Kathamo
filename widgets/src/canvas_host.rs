@@ -1,9 +1,11 @@
 //! Reusable CanvasHost supporting application-owned GPU textures, 2D/3D viewports,
 //! camera pan/zoom transformations, coordinate mapping, and input delegation.
 
+use crate::viewport::ViewportTransform;
+
 use crate::theme::ThemePalette;
 use ui_core::{Color, CornerRadius, Rect, Stroke, Vec2};
-use ui_platform::{PointerButton, PointerState};
+use ui_platform::{Key, Modifiers, PointerButton, PointerState};
 use ui_render::{CommandBuffer, DrawCommand};
 
 /// Active creative tool within the canvas.
@@ -49,6 +51,104 @@ impl Default for CanvasHostKind {
             strokes: Vec::new(),
             active_stroke: None,
         }
+    }
+}
+
+/// Move stroke payloads between the canvas and history without cloning point arrays.
+#[derive(Debug)]
+struct StrokeEdit {
+    index: usize,
+    stroke: Option<CanvasStroke>,
+    points_address: usize,
+    points_len: usize,
+}
+impl ui_core::ReversibleEdit<Vec<CanvasStroke>> for StrokeEdit {
+    fn toggle(&mut self, strokes: &mut Vec<CanvasStroke>) {
+        if let Some(stroke) = self.stroke.take() {
+            strokes.insert(self.index, stroke);
+        } else {
+            self.stroke = Some(strokes.remove(self.index));
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct StrokeHistory {
+    inner: ui_core::TransactionHistory<StrokeEdit>,
+}
+impl StrokeHistory {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            inner: ui_core::TransactionHistory::new(limit),
+        }
+    }
+    pub fn undo(&mut self, host: &mut CanvasHost) -> bool {
+        if let CanvasHostKind::Creative2D {
+            strokes,
+            active_stroke,
+        } = &mut host.kind
+        {
+            if active_stroke.is_some() {
+                return false;
+            }
+            let Some(edit) = self.inner.next_undo().and_then(|group| group.last()) else {
+                return false;
+            };
+            if strokes.len().checked_sub(1) != Some(edit.index)
+                || !strokes.last().is_some_and(|s| {
+                    s.points.as_ptr() as usize == edit.points_address
+                        && s.points.len() == edit.points_len
+                })
+            {
+                self.clear();
+                return false;
+            }
+            self.inner.undo(strokes)
+        } else {
+            false
+        }
+    }
+    pub fn redo(&mut self, host: &mut CanvasHost) -> bool {
+        if let CanvasHostKind::Creative2D {
+            strokes,
+            active_stroke,
+        } = &mut host.kind
+        {
+            if active_stroke.is_some() {
+                return false;
+            }
+            let Some(edit) = self.inner.next_redo().and_then(|group| group.first()) else {
+                return false;
+            };
+            if strokes.len() != edit.index {
+                self.clear();
+                return false;
+            }
+            self.inner.redo(strokes)
+        } else {
+            false
+        }
+    }
+    /// Standard editing shortcuts; unrelated keys remain available to the host.
+    pub fn handle_key_down(
+        &mut self,
+        host: &mut CanvasHost,
+        key: Key,
+        modifiers: Modifiers,
+    ) -> bool {
+        if modifiers.alt || !(modifiers.ctrl || modifiers.command) {
+            return false;
+        }
+        match key {
+            Key::Character('z' | 'Z') if modifiers.shift => self.redo(host),
+            Key::Character('z' | 'Z') => self.undo(host),
+            Key::Character('y' | 'Y') if !modifiers.shift => self.redo(host),
+            _ => false,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.inner.clear();
     }
 }
 
@@ -102,32 +202,30 @@ impl CanvasHost {
     }
 
     /// Transforms world coordinates to screen viewport coordinates.
+    pub fn transform(&self, viewport_origin: Vec2) -> ViewportTransform {
+        ViewportTransform::new(viewport_origin, self.pan, self.zoom)
+    }
+
     pub fn world_to_screen(&self, world: Vec2, viewport_origin: Vec2) -> Vec2 {
-        Vec2::new(
-            viewport_origin.x + (world.x + self.pan.x) * self.zoom,
-            viewport_origin.y + (world.y + self.pan.y) * self.zoom,
-        )
+        self.transform(viewport_origin).world_to_screen(world)
     }
 
-    /// Transforms screen coordinates to world coordinates.
     pub fn screen_to_world(&self, screen: Vec2, viewport_origin: Vec2) -> Vec2 {
-        Vec2::new(
-            (screen.x - viewport_origin.x) / self.zoom - self.pan.x,
-            (screen.y - viewport_origin.y) / self.zoom - self.pan.y,
-        )
+        self.transform(viewport_origin).screen_to_world(screen)
     }
 
-    /// Zooms anchored around a specific screen position.
     pub fn zoom_at(&mut self, factor: f32, anchor_screen: Vec2, viewport_origin: Vec2) {
-        let before_world = self.screen_to_world(anchor_screen, viewport_origin);
-        self.zoom = (self.zoom * factor).clamp(0.05, 30.0);
-        let after_world = self.screen_to_world(anchor_screen, viewport_origin);
-        self.pan = self.pan + (after_world - before_world);
+        let mut transform = self.transform(viewport_origin);
+        transform.zoom_at(factor, anchor_screen, 0.05, 30.0);
+        self.pan = transform.pan;
+        self.zoom = transform.zoom;
     }
 
-    /// Pans the canvas by a screen-space delta.
     pub fn pan_by(&mut self, delta_screen: Vec2) {
-        self.pan = self.pan + delta_screen * (1.0 / self.zoom);
+        let mut transform = self.transform(Vec2::ZERO);
+        transform.pan_by(delta_screen);
+        self.pan = transform.pan;
+        self.zoom = transform.zoom;
     }
 
     /// Resets pan and zoom to default origin.
@@ -203,12 +301,13 @@ impl CanvasHost {
             && (self.active_tool == CanvasTool::Brush || self.active_tool == CanvasTool::Eraser)
         {
             let world_pos = self.screen_to_world(pos, viewport.min);
+            let zoom = self.transform(viewport.min).zoom;
             if let CanvasHostKind::Creative2D { active_stroke, .. } = &mut self.kind {
                 if let Some(stroke) = active_stroke {
                     if stroke
                         .points
                         .last()
-                        .map_or(true, |&last| (last - world_pos).length() > 2.0)
+                        .map_or(true, |&last| (last - world_pos).length() * zoom >= 2.0)
                     {
                         stroke.points.push(world_pos);
                     }
@@ -217,20 +316,58 @@ impl CanvasHost {
         }
     }
 
+    /// Cancel an active gesture without committing a partial brush stroke.
+    pub fn cancel_pointer(&mut self) {
+        self.is_panning = false;
+        if let CanvasHostKind::Creative2D { active_stroke, .. } = &mut self.kind {
+            *active_stroke = None;
+        }
+    }
+
     /// Handles pointer release events, committing strokes.
-    pub fn handle_mouse_up(&mut self, _pos: Vec2, button: PointerButton) {
+    pub fn handle_mouse_up(&mut self, pos: Vec2, button: PointerButton) {
+        self.finish_pointer(pos, button, None);
+    }
+
+    /// Optional delta history path; the caller owns the history for this canvas.
+    /// Clear history if externally replacing or structurally editing its strokes.
+    pub fn handle_mouse_up_with_history(
+        &mut self,
+        pos: Vec2,
+        button: PointerButton,
+        history: &mut StrokeHistory,
+    ) {
+        self.finish_pointer(pos, button, Some(history));
+    }
+
+    fn finish_pointer(
+        &mut self,
+        _pos: Vec2,
+        button: PointerButton,
+        history: Option<&mut StrokeHistory>,
+    ) {
         if button == PointerButton::Middle || button == PointerButton::Primary {
             self.is_panning = false;
         }
-
         if button == PointerButton::Primary {
             if let CanvasHostKind::Creative2D {
                 strokes,
                 active_stroke,
             } = &mut self.kind
             {
-                if let Some(stroke) = active_stroke.take() {
-                    if stroke.points.len() >= 2 {
+                if let Some(stroke) = active_stroke.take().filter(|s| !s.points.is_empty()) {
+                    if let Some(history) = history {
+                        let index = strokes.len();
+                        history.inner.execute(
+                            strokes,
+                            vec![StrokeEdit {
+                                index,
+                                points_address: stroke.points.as_ptr() as usize,
+                                points_len: stroke.points.len(),
+                                stroke: Some(stroke),
+                            }],
+                        );
+                    } else {
                         strokes.push(stroke);
                     }
                 }
@@ -240,16 +377,59 @@ impl CanvasHost {
 
     /// Handles scroll wheel zooming.
     pub fn handle_scroll(&mut self, delta: Vec2, cursor_pos: Vec2, viewport: Rect) {
-        let factor = if delta.y > 0.0 { 1.12 } else { 0.89 };
-        if matches!(self.kind, CanvasHostKind::ExternalTexture { .. }) {
-            let old_zoom = self.zoom;
-            self.zoom = (old_zoom * factor).clamp(0.05, 30.0);
-            let center = viewport.center();
-            let anchor = cursor_pos - center;
-            self.pan = self.pan + anchor * (1.0 / self.zoom - 1.0 / old_zoom);
-        } else {
-            self.zoom_at(factor, cursor_pos, viewport.min);
+        if !delta.y.is_finite() || delta.y == 0.0 {
+            return;
         }
+        let factor = 1.12_f32.powf(delta.y.clamp(-20.0, 20.0));
+        let origin = if matches!(self.kind, CanvasHostKind::ExternalTexture { .. }) {
+            viewport.center()
+        } else {
+            viewport.min
+        };
+        self.zoom_at(factor, cursor_pos, origin);
+    }
+
+    /// Shared fitted image quad for drawing and picking. Texture coordinates
+    /// remain application-owned (including any cropped UV rectangle).
+    pub fn texture_rect(&self, viewport: Rect) -> Option<Rect> {
+        let CanvasHostKind::ExternalTexture { resolution, .. } = &self.kind else {
+            return None;
+        };
+        if viewport.width() <= 0.0
+            || viewport.height() <= 0.0
+            || resolution.0 == 0
+            || resolution.1 == 0
+        {
+            return None;
+        }
+        let source = Vec2::new(resolution.0 as f32, resolution.1 as f32);
+        let fit = (viewport.width() / source.x).min(viewport.height() / source.y) * 0.96;
+        let transform = self.transform(viewport.center());
+        let half = source * (fit * transform.zoom * 0.5);
+        let center = transform.world_to_screen(Vec2::ZERO);
+        Some(Rect::from_min_max(center - half, center + half))
+    }
+
+    pub fn screen_to_texture_uv(&self, point: Vec2, viewport: Rect) -> Option<Vec2> {
+        let CanvasHostKind::ExternalTexture { uv_rect, .. } = &self.kind else {
+            return None;
+        };
+        let quad = self.texture_rect(viewport)?;
+        if !viewport.contains(point)
+            || !quad.contains(point)
+            || quad.width() <= 0.0
+            || quad.height() <= 0.0
+        {
+            return None;
+        }
+        let p = point - quad.min;
+        Some(
+            uv_rect.min
+                + Vec2::new(
+                    p.x / quad.width() * uv_rect.width(),
+                    p.y / quad.height() * uv_rect.height(),
+                ),
+        )
     }
 
     /// Renders the complete canvas host into the draw command buffer.
@@ -335,28 +515,22 @@ impl CanvasHost {
             } => {
                 // Committed strokes
                 for stroke in strokes {
-                    self.render_stroke(buf, stroke, viewport.min);
+                    self.render_stroke(buf, stroke, viewport);
                 }
                 // In-progress stroke
                 if let Some(stroke) = active_stroke {
-                    self.render_stroke(buf, stroke, viewport.min);
+                    self.render_stroke(buf, stroke, viewport);
                 }
             }
             CanvasHostKind::ExternalTexture {
                 texture_id,
-                resolution,
+                resolution: _,
                 uv_rect,
             } => {
-                // Fit the actual image/video aspect ratio into the dock pane.
-                let source = Vec2::new(resolution.0.max(1) as f32, resolution.1.max(1) as f32);
-                let fit = (viewport.width().max(1.0) / source.x)
-                    .min(viewport.height().max(1.0) / source.y)
-                    * 0.96;
-                let half = source * (fit * self.zoom * 0.5);
-                let center = viewport.center() + self.pan * self.zoom;
-                let quad = Rect::from_min_max(center - half, center + half);
-
-                if viewport.intersects(quad) {
+                if let Some(quad) = self
+                    .texture_rect(viewport)
+                    .filter(|quad| viewport.intersects(*quad))
+                {
                     buf.push(DrawCommand::Image {
                         rect: quad,
                         texture_id: *texture_id,
@@ -396,10 +570,11 @@ impl CanvasHost {
         buf.push(DrawCommand::ClipPop);
     }
 
-    fn render_stroke(&self, buf: &mut CommandBuffer, stroke: &CanvasStroke, viewport_origin: Vec2) {
-        if stroke.points.len() < 2 {
+    fn render_stroke(&self, buf: &mut CommandBuffer, stroke: &CanvasStroke, viewport: Rect) {
+        if stroke.points.is_empty() {
             return;
         }
+        let transform = self.transform(viewport.min);
 
         let stroke_w = (stroke.width * self.zoom).clamp(1.0, 100.0);
         let color = if stroke.is_eraser {
@@ -408,9 +583,28 @@ impl CanvasHost {
             stroke.color
         };
 
+        let clip = viewport.expand(stroke_w * 0.5 + 2.0);
+        if stroke.points.len() == 1 {
+            let p = transform.world_to_screen(stroke.points[0]);
+            if clip.contains(p) {
+                buf.push(DrawCommand::Rect {
+                    rect: Rect::from_min_size(
+                        p - Vec2::splat(stroke_w * 0.5),
+                        Vec2::splat(stroke_w),
+                    ),
+                    fill: color,
+                    radius: CornerRadius::same(stroke_w * 0.5),
+                    stroke: Stroke::NONE,
+                });
+            }
+            return;
+        }
         for w in stroke.points.windows(2) {
-            let p0 = self.world_to_screen(w[0], viewport_origin);
-            let p1 = self.world_to_screen(w[1], viewport_origin);
+            let p0 = transform.world_to_screen(w[0]);
+            let p1 = transform.world_to_screen(w[1]);
+            if !clip.intersects(Rect::from_min_max(p0, p1)) {
+                continue;
+            }
             buf.push(DrawCommand::Line {
                 start: p0,
                 end: p1,
@@ -424,6 +618,99 @@ impl CanvasHost {
 mod tests {
     use super::*;
     use ui_themes::ThemePalette;
+
+    #[test]
+    fn texture_pick_matches_fitted_and_zoomed_quad() {
+        let mut host = CanvasHost::new_texture_host(1, (1920, 1080));
+        let viewport = Rect::from_min_size(Vec2::new(30.0, 40.0), Vec2::new(800.0, 600.0));
+        let center = viewport.center();
+        assert!(
+            (host.screen_to_texture_uv(center, viewport).unwrap() - Vec2::splat(0.5)).length()
+                < 0.00001
+        );
+        assert_eq!(host.screen_to_texture_uv(viewport.min, viewport), None);
+        let anchor = center + Vec2::new(100.0, 50.0);
+        let uv = host.screen_to_texture_uv(anchor, viewport).unwrap();
+        host.handle_scroll(Vec2::new(0.0, 3.0), anchor, viewport);
+        assert!((host.screen_to_texture_uv(anchor, viewport).unwrap() - uv).length() < 0.0001);
+        let before = host.clone();
+        host.handle_scroll(Vec2::ZERO, anchor, viewport);
+        assert_eq!(host, before);
+    }
+
+    #[test]
+    fn single_click_stroke_and_offscreen_segments() {
+        let mut host = CanvasHost::new_2d();
+        host.pan = Vec2::ZERO;
+        host.show_grid = false;
+        host.show_checkerboard = false;
+        host.active_tool = CanvasTool::Brush;
+        let viewport = Rect::from_min_size(Vec2::ZERO, Vec2::new(400.0, 300.0));
+        host.handle_mouse_down(Vec2::new(30.0, 30.0), PointerButton::Primary, viewport);
+        host.handle_mouse_up(Vec2::new(30.0, 30.0), PointerButton::Primary);
+        let CanvasHostKind::Creative2D { strokes, .. } = &mut host.kind else {
+            panic!()
+        };
+        assert_eq!(strokes.len(), 1);
+        strokes.push(CanvasStroke {
+            points: (0..100_000)
+                .map(|i| Vec2::new(1000.0 + i as f32, 1000.0))
+                .collect(),
+            color: Color::WHITE,
+            width: 2.0,
+            is_eraser: false,
+        });
+        let mut buf = CommandBuffer::new();
+        host.render(&mut buf, viewport, &ThemePalette::dark());
+        assert!(buf.len() < 10);
+        assert!(buf
+            .commands()
+            .iter()
+            .any(|cmd| matches!(cmd, DrawCommand::Rect { fill, .. } if *fill == host.brush_color)));
+    }
+
+    #[test]
+    fn stroke_history_rejects_removed_or_replaced_stroke() {
+        let mut host = CanvasHost::new_2d();
+        let mut history = StrokeHistory::new(5);
+        if let CanvasHostKind::Creative2D { active_stroke, .. } = &mut host.kind {
+            *active_stroke = Some(CanvasStroke {
+                points: vec![Vec2::ZERO; 10],
+                color: Color::WHITE,
+                width: 2.0,
+                is_eraser: false,
+            });
+        }
+        host.handle_mouse_up_with_history(Vec2::ZERO, PointerButton::Primary, &mut history);
+        if let CanvasHostKind::Creative2D { strokes, .. } = &mut host.kind {
+            strokes.clear();
+        }
+        assert!(!history.undo(&mut host));
+        assert!(!history.redo(&mut host));
+    }
+
+    #[test]
+    fn stroke_delta_undo_redo_moves_points_without_clone() {
+        let mut host = CanvasHost::new_2d();
+        let mut history = StrokeHistory::new(5);
+        let points = vec![Vec2::ZERO; 100_000];
+        let ptr = points.as_ptr();
+        if let CanvasHostKind::Creative2D { active_stroke, .. } = &mut host.kind {
+            *active_stroke = Some(CanvasStroke {
+                points,
+                color: Color::WHITE,
+                width: 2.0,
+                is_eraser: false,
+            });
+        }
+        host.handle_mouse_up_with_history(Vec2::ZERO, PointerButton::Primary, &mut history);
+        assert!(history.undo(&mut host));
+        assert!(history.redo(&mut host));
+        let CanvasHostKind::Creative2D { strokes, .. } = &host.kind else {
+            panic!()
+        };
+        assert_eq!(strokes[0].points.as_ptr(), ptr);
+    }
 
     #[test]
     fn test_canvas_coordinate_transforms() {

@@ -41,18 +41,18 @@ pub fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 
 /// Flattens a cubic bezier into line segments with a length-adaptive segment count.
 pub fn flatten_cubic(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> Vec<Vec2> {
+    cubic_points(p0, p1, p2, p3).collect()
+}
+
+/// Stream the same sampled points without allocating a temporary vertex vector.
+pub fn cubic_points(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2) -> impl Iterator<Item = Vec2> {
     let approx_len = (p1 - p0).length() + (p2 - p1).length() + (p3 - p2).length();
     let segments = ((approx_len / 6.0).ceil() as usize).clamp(4, 96);
-    (0..=segments)
-        .map(|i| {
-            let t = i as f32 / segments as f32;
-            let mt = 1.0 - t;
-            p0 * (mt * mt * mt)
-                + p1 * (3.0 * mt * mt * t)
-                + p2 * (3.0 * mt * t * t)
-                + p3 * (t * t * t)
-        })
-        .collect()
+    (0..=segments).map(move |i| {
+        let t = i as f32 / segments as f32;
+        let mt = 1.0 - t;
+        p0 * (mt * mt * mt) + p1 * (3.0 * mt * mt * t) + p2 * (3.0 * mt * t * t) + p3 * (t * t * t)
+    })
 }
 
 #[inline]

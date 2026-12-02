@@ -67,9 +67,60 @@ pub fn render_connections_with(
     palette: &ThemePalette,
     pin_colors: &PinColors,
 ) {
+    render_connections_visible(
+        buf,
+        nodes,
+        connections,
+        (pan, zoom, viewport_origin),
+        palette,
+        pin_colors,
+        None,
+    );
+}
+
+/// One borrowed node lookup table per render, with optional conservative curve culling.
+/// Duplicate IDs keep first-match behavior for legacy documents.
+pub fn render_connections_visible(
+    buf: &mut CommandBuffer,
+    nodes: &[GraphNode],
+    connections: &[NodeConnection],
+    (pan, zoom, viewport_origin): (Vec2, f32, Vec2),
+    palette: &ThemePalette,
+    pin_colors: &PinColors,
+    viewport: Option<Rect>,
+) {
+    if connections.is_empty() {
+        return;
+    }
+    let mut index = std::collections::HashMap::with_capacity(nodes.len());
+    for (i, node) in nodes.iter().enumerate() {
+        index.entry(node.id.as_str()).or_insert(i);
+    }
+    render_connections_indexed(
+        buf,
+        nodes,
+        connections,
+        (pan, zoom, viewport_origin),
+        palette,
+        pin_colors,
+        viewport,
+        |id| index.get(id).copied(),
+    );
+}
+
+pub(crate) fn render_connections_indexed(
+    buf: &mut CommandBuffer,
+    nodes: &[GraphNode],
+    connections: &[NodeConnection],
+    (pan, zoom, viewport_origin): (Vec2, f32, Vec2),
+    palette: &ThemePalette,
+    pin_colors: &PinColors,
+    viewport: Option<Rect>,
+    lookup: impl Fn(&str) -> Option<usize>,
+) {
     for conn in connections {
-        let from_n = nodes.iter().find(|n| n.id == conn.from_node);
-        let to_n = nodes.iter().find(|n| n.id == conn.to_node);
+        let from_n = lookup(&conn.from_node).and_then(|i| nodes.get(i));
+        let to_n = lookup(&conn.to_node).and_then(|i| nodes.get(i));
         if let (Some(from_n), Some(to_n)) = (from_n, to_n) {
             let out_idx = from_n.outputs.iter().position(|p| p.id == conn.from_pin);
             let in_idx = to_n.inputs.iter().position(|p| p.id == conn.to_pin);
@@ -82,6 +133,20 @@ pub fn render_connections_with(
                 let dist = (end.x - start.x).abs().max(40.0 * zoom) * 0.5;
                 let ctrl1 = Vec2::new(start.x + dist, start.y);
                 let ctrl2 = Vec2::new(end.x - dist, end.y);
+                if let Some(viewport) = viewport {
+                    // A cubic lies inside the convex hull of its four control points.
+                    let min = Vec2::new(
+                        start.x.min(end.x).min(ctrl1.x).min(ctrl2.x),
+                        start.y.min(end.y).min(ctrl1.y).min(ctrl2.y),
+                    );
+                    let max = Vec2::new(
+                        start.x.max(end.x).max(ctrl1.x).max(ctrl2.x),
+                        start.y.max(end.y).max(ctrl1.y).max(ctrl2.y),
+                    );
+                    if !viewport.intersects(Rect::from_min_max(min, max).expand(2.5 * zoom + 2.0)) {
+                        continue;
+                    }
+                }
                 let wire_color =
                     resolve_pin_color(&from_n.outputs[out_idx].pin_type, pin_colors, palette);
 
@@ -201,13 +266,13 @@ pub fn render_groups(
             stroke: Stroke::new(1.0, group.color.with_alpha(150)),
         });
         if !group.title.is_empty() && zoom >= 0.3 {
-            buf.push(DrawCommand::Text {
-                text: group.title.clone(),
-                pos: min + Vec2::new(10.0 * zoom, 8.0 * zoom),
-                size: (12.0 * zoom).max(8.0),
-                color: palette.text,
-                strong: true,
-            });
+            buf.push_text(
+                &group.title,
+                min + Vec2::new(10.0 * zoom, 8.0 * zoom),
+                (12.0 * zoom).max(8.0),
+                palette.text,
+                true,
+            );
         }
     }
 }
@@ -255,6 +320,26 @@ pub fn render_nodes(
 pub fn render_nodes_with(
     buf: &mut CommandBuffer,
     nodes: &[GraphNode],
+    selected_nodes: &[String],
+    (pan, zoom, viewport_origin): (Vec2, f32, Vec2),
+    viewport: Rect,
+    palette: &ThemePalette,
+    pin_colors: &PinColors,
+) {
+    render_nodes_iter(
+        buf,
+        nodes.iter(),
+        selected_nodes,
+        (pan, zoom, viewport_origin),
+        viewport,
+        palette,
+        pin_colors,
+    );
+}
+
+pub(crate) fn render_nodes_iter<'a>(
+    buf: &mut CommandBuffer,
+    nodes: impl Iterator<Item = &'a GraphNode>,
     selected_nodes: &[String],
     (pan, zoom, viewport_origin): (Vec2, f32, Vec2),
     viewport: Rect,
@@ -341,13 +426,13 @@ pub fn render_nodes_with(
         });
 
         // Header title
-        buf.push(DrawCommand::Text {
-            text: node.title.clone(),
-            pos: screen_pos + Vec2::new(12.0 * zoom, 22.0 * zoom),
-            size: 13.0 * zoom,
-            color: palette.text,
-            strong: true,
-        });
+        buf.push_text(
+            &node.title,
+            screen_pos + Vec2::new(12.0 * zoom, 22.0 * zoom),
+            13.0 * zoom,
+            palette.text,
+            true,
+        );
 
         // Input pins
         for (idx, pin) in node.inputs.iter().enumerate() {
@@ -364,13 +449,13 @@ pub fn render_nodes_with(
                 radius: CornerRadius::same(pin_radius),
                 stroke: Stroke::new(1.0, palette.canvas),
             });
-            buf.push(DrawCommand::Text {
-                text: pin.name.clone(),
-                pos: p_screen + Vec2::new(10.0 * zoom, 4.0 * zoom),
-                size: 11.0 * zoom,
-                color: palette.text_muted,
-                strong: false,
-            });
+            buf.push_text(
+                &pin.name,
+                p_screen + Vec2::new(10.0 * zoom, 4.0 * zoom),
+                11.0 * zoom,
+                palette.text_muted,
+                false,
+            );
         }
 
         // Output pins
@@ -389,13 +474,13 @@ pub fn render_nodes_with(
                 stroke: Stroke::new(1.0, palette.canvas),
             });
             let text_offset_x = (pin.name.len() as f32 * 6.5 + 10.0) * zoom;
-            buf.push(DrawCommand::Text {
-                text: pin.name.clone(),
-                pos: p_screen - Vec2::new(text_offset_x, -4.0 * zoom),
-                size: 11.0 * zoom,
-                color: palette.text_muted,
-                strong: false,
-            });
+            buf.push_text(
+                &pin.name,
+                p_screen - Vec2::new(text_offset_x, -4.0 * zoom),
+                11.0 * zoom,
+                palette.text_muted,
+                false,
+            );
         }
     }
 }

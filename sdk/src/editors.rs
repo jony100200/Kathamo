@@ -7,7 +7,9 @@ use ui_core::*;
 use ui_platform::{ImeEvent, Key, Modifiers, PointerButton, PointerState};
 use ui_render::CommandBuffer;
 use ui_themes::ThemePalette;
-use ui_widgets::{CanvasHost, HierarchyTree, MetadataPropertyInspector, NodeEditor, Timeline};
+use ui_widgets::{
+    CanvasHost, HierarchyTree, MetadataPropertyInspector, NodeEditor, StrokeHistory, Timeline,
+};
 
 use crate::components::{AssetBrowser, ConsoleView};
 
@@ -291,6 +293,7 @@ impl EditorRegistry {
 pub struct CanvasEditor {
     pub host: CanvasHost,
     pub title: String,
+    pub history: StrokeHistory,
 }
 
 impl CanvasEditor {
@@ -298,6 +301,7 @@ impl CanvasEditor {
         Self {
             host: CanvasHost::new_2d(),
             title: "2D Canvas".into(),
+            history: StrokeHistory::new(64),
         }
     }
 
@@ -305,6 +309,7 @@ impl CanvasEditor {
         Self {
             host: CanvasHost::new_texture_host(2001, (1280, 720)),
             title: "3D Viewport".into(),
+            history: StrokeHistory::new(64),
         }
     }
 }
@@ -355,8 +360,13 @@ impl Editor for CanvasEditor {
     }
 
     fn handle_mouse_up(&mut self, pos: Vec2, button: PointerButton, _viewport: Rect) -> bool {
-        self.host.handle_mouse_up(pos, button);
+        self.host
+            .handle_mouse_up_with_history(pos, button, &mut self.history);
         true
+    }
+
+    fn handle_key_down(&mut self, key: Key, modifiers: Modifiers) -> bool {
+        self.history.handle_key_down(&mut self.host, key, modifiers)
     }
 
     fn handle_scroll(&mut self, delta: Vec2, pos: Vec2, viewport: Rect) -> bool {
@@ -642,6 +652,31 @@ impl Editor for ConsoleEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canvas_editor_exposes_stroke_undo_and_redo() {
+        let mut editor = CanvasEditor::new_2d();
+        editor.host.active_tool = ui_widgets::CanvasTool::Brush;
+        let bounds = Rect::from_min_size(Vec2::ZERO, Vec2::new(400.0, 300.0));
+        let pos = Vec2::new(150.0, 150.0);
+        assert!(editor.handle_mouse_down(
+            pos,
+            PointerButton::Primary,
+            bounds,
+            &PointerState::default()
+        ));
+        assert!(editor.handle_mouse_up(pos, PointerButton::Primary, bounds));
+        let strokes = |e: &CanvasEditor| match &e.host.kind {
+            ui_widgets::CanvasHostKind::Creative2D { strokes, .. } => strokes.len(),
+            _ => 0,
+        };
+        assert_eq!(strokes(&editor), 1);
+        assert!(editor.handle_key_down(Key::Character('z'), Modifiers::CTRL));
+        assert_eq!(strokes(&editor), 0);
+        assert!(editor.handle_key_down(Key::Character('y'), Modifiers::CTRL));
+        assert_eq!(strokes(&editor), 1);
+        assert!(!editor.handle_key_down(Key::Character('z'), Modifiers::NONE));
+    }
 
     #[test]
     fn test_editor_registry_builtins() {

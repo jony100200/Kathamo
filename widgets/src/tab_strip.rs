@@ -65,8 +65,7 @@ pub fn render(
         let key = motion::rect_key("tab_strip", bounds);
         let x = motion::animate(key, target.min.x, motion::SLIDE);
         let w = motion::animate(key ^ 1, target.width(), motion::SLIDE);
-        let pill =
-            Rect::from_min_size(Vec2::new(x, target.min.y), Vec2::new(w, target.height()));
+        let pill = Rect::from_min_size(Vec2::new(x, target.min.y), Vec2::new(w, target.height()));
         buf.push(DrawCommand::SoftShadow {
             rect: pill,
             radius: CornerRadius::same(5.0),
@@ -140,7 +139,15 @@ mod tests {
         let bounds = strip_bounds(&rects, Vec2::ZERO, 28.0);
         let palette = ThemePalette::dark();
         let mut buf = CommandBuffer::new();
-        render(&mut buf, &labels, &rects, bounds, usize::MAX, Vec2::ZERO, &palette);
+        render(
+            &mut buf,
+            &labels,
+            &rects,
+            bounds,
+            usize::MAX,
+            Vec2::ZERO,
+            &palette,
+        );
         let commands = buf.commands();
         assert!(!commands
             .iter()

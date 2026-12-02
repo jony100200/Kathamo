@@ -50,7 +50,11 @@ fn waker_for(proxy: EventLoopProxy<()>) -> UiWaker {
 /// Per-app data folder on desktop: `<user data dir>/Kathamo/<app title>`. The
 /// folder is not created here; apps call `create_dir_all` before writing.
 fn desktop_data_dir(title: &str) -> Option<std::path::PathBuf> {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    };
     let base = if cfg!(windows) {
         env("APPDATA")?
     } else if cfg!(target_os = "macos") {
@@ -65,10 +69,20 @@ fn desktop_data_dir(title: &str) -> Option<std::path::PathBuf> {
 fn app_folder_name(title: &str) -> String {
     let name: String = title
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let name = name.trim_matches('_').to_string();
-    if name.is_empty() { "app".into() } else { name }
+    if name.is_empty() {
+        "app".into()
+    } else {
+        name
+    }
 }
 
 /// The Android activity handle passed to `android_main`.
@@ -137,7 +151,12 @@ const KEYBOARD_MIN_INSET: f32 = 120.0;
 /// keyboard has taken space (`seen`), getting that space back means the user
 /// closed it outside the app. Returns true at that moment.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn keyboard_was_dismissed(shown: bool, seen: &mut bool, safe_bottom: f32, full_bottom: f32) -> bool {
+fn keyboard_was_dismissed(
+    shown: bool,
+    seen: &mut bool,
+    safe_bottom: f32,
+    full_bottom: f32,
+) -> bool {
     if !shown {
         *seen = false;
         return false;
@@ -158,18 +177,35 @@ fn touch_scroll_delta(finger_delta: Vec2) -> Vec2 {
 /// right, bottom`), which excludes the status bar, gesture bar and cutout. An
 /// empty rect (not reported yet) or one outside the window means "whole window".
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn safe_area_from_content_rect(content: (i32, i32, i32, i32), physical: (u32, u32), scale: f32) -> Rect {
+fn safe_area_from_content_rect(
+    content: (i32, i32, i32, i32),
+    physical: (u32, u32),
+    scale: f32,
+) -> Rect {
     let (w, h) = (physical.0 as f32, physical.1 as f32);
     let full = Rect::from_min_size(Vec2::ZERO, Vec2::new(w / scale, h / scale));
-    let (l, t, r, b) = (content.0 as f32, content.1 as f32, content.2 as f32, content.3 as f32);
+    let (l, t, r, b) = (
+        content.0 as f32,
+        content.1 as f32,
+        content.2 as f32,
+        content.3 as f32,
+    );
     if r <= l || b <= t {
         return full;
     }
-    let (l, t, r, b) = (l.clamp(0.0, w), t.clamp(0.0, h), r.clamp(0.0, w), b.clamp(0.0, h));
+    let (l, t, r, b) = (
+        l.clamp(0.0, w),
+        t.clamp(0.0, h),
+        r.clamp(0.0, w),
+        b.clamp(0.0, h),
+    );
     if r <= l || b <= t {
         return full;
     }
-    Rect::from_min_max(Vec2::new(l / scale, t / scale), Vec2::new(r / scale, b / scale))
+    Rect::from_min_max(
+        Vec2::new(l / scale, t / scale),
+        Vec2::new(r / scale, b / scale),
+    )
 }
 
 /// Owns the native presentation and input lifecycle. No UI Lab dependency.
@@ -305,7 +341,12 @@ impl<A: KathamoApp> NativeAppRunner<A> {
         }
         self.ctx.safe_area = safe;
         let full_bottom = self.ctx.viewport.max.y;
-        if keyboard_was_dismissed(self.keyboard_shown, &mut self.keyboard_inset_seen, safe.max.y, full_bottom) {
+        if keyboard_was_dismissed(
+            self.keyboard_shown,
+            &mut self.keyboard_inset_seen,
+            safe.max.y,
+            full_bottom,
+        ) {
             // Android's own Back (or the keyboard's hide key) closed it: drop the
             // request so the app sees `text_input_wanted() == false`.
             self.keyboard_shown = false;
@@ -350,7 +391,8 @@ impl<A: KathamoApp> NativeAppRunner<A> {
             }
         });
         for (id, image) in &self.ctx.images {
-            if self.gpu_images_uploaded.get(id) != Some(&image.version) {
+            if self.gpu_images_uploaded.get(id) != Some(&image.version) || !gpu.contains_image(*id)
+            {
                 gpu.upload_rgba8_image(*id, image.width, image.height, &image.rgba)?;
                 self.gpu_images_uploaded.insert(*id, image.version);
             }
@@ -369,8 +411,12 @@ impl<A: KathamoApp> NativeAppRunner<A> {
         });
         for (id, image) in &self.ctx.images {
             if self.cpu_images_uploaded.get(id) != Some(&image.version) {
-                self.cpu
-                    .upload_rgba8_image(*id, image.width, image.height, &image.rgba)?;
+                self.cpu.upload_shared_rgba8_image(
+                    *id,
+                    image.width,
+                    image.height,
+                    image.rgba.clone(),
+                )?;
                 self.cpu_images_uploaded.insert(*id, image.version);
             }
         }
@@ -592,20 +638,11 @@ impl<A: KathamoApp> NativeAppRunner<A> {
         if let Some(gpu) = &mut self.gpu {
             self.app.prepare_gpu(gpu);
         }
-        self.upload_frames_gpu()?;
+        // Admission failures are not device loss: present through CPU safe mode
+        // for this frame, retaining the GPU for a later, smaller workload.
+        let uploaded = self.upload_frames_gpu().is_ok();
         if let Some(gpu) = &mut self.gpu {
-            gpu.begin_frame(width, height, self.ctx.theme.canvas);
-            gpu.submit(&self.ctx.cmd_buf);
-            if gpu.end_frame().is_ok() {
-                self.ctx.pointer.step_frame();
-                return Ok(());
-            }
-            // A lost GPU device gets one recovery attempt before software fallback.
-            if gpu.recover().is_ok() {
-                self.gpu_images_uploaded.clear();
-                self.app.prepare_gpu(gpu);
-                gpu.set_scale_factor(self.ctx.scale);
-                // Application must re-register any external views after recovery.
+            if uploaded {
                 gpu.begin_frame(width, height, self.ctx.theme.canvas);
                 gpu.submit(&self.ctx.cmd_buf);
                 if gpu.end_frame().is_ok() {
@@ -613,7 +650,26 @@ impl<A: KathamoApp> NativeAppRunner<A> {
                     return Ok(());
                 }
             }
-            self.gpu = None;
+            if gpu.is_device_lost() {
+                if gpu.recover().is_ok() {
+                    self.gpu_images_uploaded.clear();
+                    self.app.prepare_gpu(gpu);
+                    gpu.set_scale_factor(self.ctx.scale);
+                    // Recovery invalidates all uploaded texture IDs.
+                    if self.upload_frames_gpu().is_ok() {
+                        if let Some(gpu) = &mut self.gpu {
+                            gpu.begin_frame(width, height, self.ctx.theme.canvas);
+                            gpu.submit(&self.ctx.cmd_buf);
+                            if gpu.end_frame().is_ok() {
+                                self.ctx.pointer.step_frame();
+                                return Ok(());
+                            }
+                        }
+                    }
+                } else {
+                    self.gpu = None;
+                }
+            }
         }
 
         self.upload_frames_cpu()?;
@@ -1096,30 +1152,63 @@ impl SecondaryWindow {
         app.update_window(&self.id, &mut self.ctx);
         if let Some(gpu) = self.gpu.as_mut() {
             app.prepare_window_gpu(&self.id, gpu);
+            self.gpu_images_uploaded.retain(|id, _| {
+                if self.ctx.images.contains_key(id) {
+                    true
+                } else {
+                    gpu.remove_image(*id);
+                    false
+                }
+            });
+            let mut uploaded = true;
             for (id, image) in &self.ctx.images {
-                if self.gpu_images_uploaded.get(id) != Some(&image.version) {
-                    gpu.upload_rgba8_image(*id, image.width, image.height, &image.rgba)?;
+                if self.gpu_images_uploaded.get(id) != Some(&image.version)
+                    || !gpu.contains_image(*id)
+                {
+                    if gpu
+                        .upload_rgba8_image(*id, image.width, image.height, &image.rgba)
+                        .is_err()
+                    {
+                        uploaded = false;
+                        break;
+                    }
                     self.gpu_images_uploaded.insert(*id, image.version);
                 }
             }
-            gpu.begin_frame(width, height, self.ctx.theme.canvas);
-            gpu.submit(&self.ctx.cmd_buf);
-            if gpu.end_frame().is_ok() {
-                self.ctx.pointer.step_frame();
-                return Ok(());
+            if uploaded {
+                gpu.begin_frame(width, height, self.ctx.theme.canvas);
+                gpu.submit(&self.ctx.cmd_buf);
+                if gpu.end_frame().is_ok() {
+                    self.ctx.pointer.step_frame();
+                    return Ok(());
+                }
             }
-            // A separate native window can fail independently of the main window.
-            if gpu.recover().is_ok() {
-                self.gpu_images_uploaded.clear();
-                app.prepare_window_gpu(&self.id, gpu);
-            } else {
-                self.gpu = None;
+            if gpu.is_device_lost() {
+                if gpu.recover().is_ok() {
+                    self.gpu_images_uploaded.clear();
+                    // Re-upload on the next frame; show valid CPU pixels now.
+                    app.prepare_window_gpu(&self.id, gpu);
+                } else {
+                    self.gpu = None;
+                }
             }
         }
+        self.cpu_images_uploaded.retain(|id, _| {
+            if self.ctx.images.contains_key(id) {
+                true
+            } else {
+                self.cpu.remove_image(*id);
+                false
+            }
+        });
         for (id, image) in &self.ctx.images {
             if self.cpu_images_uploaded.get(id) != Some(&image.version) {
-                self.cpu
-                    .upload_rgba8_image(*id, image.width, image.height, &image.rgba)?;
+                self.cpu.upload_shared_rgba8_image(
+                    *id,
+                    image.width,
+                    image.height,
+                    image.rgba.clone(),
+                )?;
                 self.cpu_images_uploaded.insert(*id, image.version);
             }
         }
@@ -1142,20 +1231,44 @@ mod touch_tests {
     #[test]
     fn first_finger_drives_the_pointer_and_others_are_ignored() {
         let mut active = None;
-        assert_eq!(touch_action(&mut active, 7, TouchPhase::Started), TouchAction::Press);
-        assert_eq!(touch_action(&mut active, 8, TouchPhase::Started), TouchAction::Ignore);
-        assert_eq!(touch_action(&mut active, 8, TouchPhase::Moved), TouchAction::Ignore);
-        assert_eq!(touch_action(&mut active, 7, TouchPhase::Moved), TouchAction::Move);
-        assert_eq!(touch_action(&mut active, 8, TouchPhase::Ended), TouchAction::Ignore);
-        assert_eq!(touch_action(&mut active, 7, TouchPhase::Cancelled), TouchAction::Release);
+        assert_eq!(
+            touch_action(&mut active, 7, TouchPhase::Started),
+            TouchAction::Press
+        );
+        assert_eq!(
+            touch_action(&mut active, 8, TouchPhase::Started),
+            TouchAction::Ignore
+        );
+        assert_eq!(
+            touch_action(&mut active, 8, TouchPhase::Moved),
+            TouchAction::Ignore
+        );
+        assert_eq!(
+            touch_action(&mut active, 7, TouchPhase::Moved),
+            TouchAction::Move
+        );
+        assert_eq!(
+            touch_action(&mut active, 8, TouchPhase::Ended),
+            TouchAction::Ignore
+        );
+        assert_eq!(
+            touch_action(&mut active, 7, TouchPhase::Cancelled),
+            TouchAction::Release
+        );
         assert_eq!(active, None);
         // After release a new finger takes over.
-        assert_eq!(touch_action(&mut active, 8, TouchPhase::Started), TouchAction::Press);
+        assert_eq!(
+            touch_action(&mut active, 8, TouchPhase::Started),
+            TouchAction::Press
+        );
     }
 
     #[test]
     fn unclaimed_drag_scrolls_with_the_finger() {
-        assert_eq!(touch_scroll_delta(Vec2::new(0.0, 40.0)), Vec2::new(0.0, 2.0));
+        assert_eq!(
+            touch_scroll_delta(Vec2::new(0.0, 40.0)),
+            Vec2::new(0.0, 2.0)
+        );
     }
 
     #[test]
@@ -1166,8 +1279,14 @@ mod touch_tests {
         assert_eq!(safe.max, Vec2::new(720.0 / 1.75, 1558.0 / 1.75));
         // Not reported yet, or nonsense: the whole window.
         let full = Rect::from_min_size(Vec2::ZERO, Vec2::new(400.0, 800.0));
-        assert_eq!(safe_area_from_content_rect((0, 0, 0, 0), (800, 1600), 2.0), full);
-        assert_eq!(safe_area_from_content_rect((900, 0, 1000, 10), (800, 1600), 2.0), full);
+        assert_eq!(
+            safe_area_from_content_rect((0, 0, 0, 0), (800, 1600), 2.0),
+            full
+        );
+        assert_eq!(
+            safe_area_from_content_rect((900, 0, 1000, 10), (800, 1600), 2.0),
+            full
+        );
     }
 
     #[test]
@@ -1201,7 +1320,10 @@ mod touch_tests {
 
     #[test]
     fn android_back_arrives_as_a_named_custom_key() {
-        assert_eq!(key_from_winit(&WinitKey::Named(NamedKey::BrowserBack)), Key::Custom("Back".into()));
+        assert_eq!(
+            key_from_winit(&WinitKey::Named(NamedKey::BrowserBack)),
+            Key::Custom("Back".into())
+        );
     }
 }
 
@@ -1263,7 +1385,11 @@ mod file_drop_tests {
         fn handle_files_hover_cancelled(&mut self, _c: &mut AppContext) {
             self.hovering = false;
         }
-        fn handle_files_dropped(&mut self, p: Vec<std::path::PathBuf>, _c: &mut AppContext) -> bool {
+        fn handle_files_dropped(
+            &mut self,
+            p: Vec<std::path::PathBuf>,
+            _c: &mut AppContext,
+        ) -> bool {
             self.hovering = false;
             self.dropped.push(p);
             true
@@ -1276,19 +1402,30 @@ mod file_drop_tests {
         let mut runner = NativeAppRunner::new(Sink::default());
         let hover = file_drop_event_of(WindowEvent::HoveredFile("a.png".into())).unwrap();
         runner.file_drop_event(hover);
-        assert!(!runner.app.hovering, "nothing is delivered before the batch ends");
+        assert!(
+            !runner.app.hovering,
+            "nothing is delivered before the batch ends"
+        );
         runner.deliver_file_drops();
         assert!(runner.app.hovering);
         for name in ["a.png", "b.png"] {
-            runner.file_drop_event(file_drop_event_of(WindowEvent::DroppedFile(name.into())).unwrap());
+            runner.file_drop_event(
+                file_drop_event_of(WindowEvent::DroppedFile(name.into())).unwrap(),
+            );
         }
         assert!(runner.deliver_file_drops());
         assert!(!runner.app.hovering);
         assert_eq!(
             runner.app.dropped,
-            vec![vec![std::path::PathBuf::from("a.png"), std::path::PathBuf::from("b.png")]]
+            vec![vec![
+                std::path::PathBuf::from("a.png"),
+                std::path::PathBuf::from("b.png")
+            ]]
         );
-        assert!(!runner.deliver_file_drops(), "an empty queue delivers nothing");
+        assert!(
+            !runner.deliver_file_drops(),
+            "an empty queue delivers nothing"
+        );
         assert!(file_drop_event_of(WindowEvent::Focused(true)).is_none());
     }
 }

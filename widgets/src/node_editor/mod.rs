@@ -1,5 +1,6 @@
 pub mod editor;
 pub mod geometry;
+pub mod index;
 pub mod minimap;
 pub mod presets;
 pub mod render;

@@ -479,7 +479,7 @@ pub fn render_text_input(
     }
 }
 
-/// Renders a modern segmented pill control (like Linear/Raycast workspace tabs).
+/// Renders a segmented pill control for workspace tabs.
 pub fn render_segmented_tabs(
     cmd_buf: &mut CommandBuffer,
     tabs: &[&str],

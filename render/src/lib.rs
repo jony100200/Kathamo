@@ -8,6 +8,7 @@ pub mod command;
 pub mod cpu_backend;
 pub mod cpu_font;
 pub mod gpu_backend;
+pub mod resources;
 pub mod shapes;
 pub mod soft_present;
 pub mod text;
@@ -17,6 +18,10 @@ pub use backend::{BackendKind, RenderBackend, RenderStats};
 pub use command::{CommandBuffer, DrawCommand};
 pub use cpu_backend::CpuBackend;
 pub use gpu_backend::{GpuBackend, SharedWindow};
+pub use resources::{
+    AdaptiveProfile, GpuResourceBudget, GpuResourceStats, ImageResidency, RenderingProfile,
+    ResourcePressure, ResourceSample,
+};
 pub use soft_present::SoftwarePresenter;
 pub use text::{
     fit as fit_text, measure as measure_text, measure_face, measure_tracked, Face, Mask,

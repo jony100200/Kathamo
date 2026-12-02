@@ -218,7 +218,7 @@ impl NumericScrubber {
 }
 
 /// Renders a modern glassmorphic card container with dual-stroke lighting elevation.
-/// Inspired by Linear & Raycast UI:
+/// Surface treatment:
 /// - 1px hairline specular top highlight (simulating subtle studio downlight)
 /// - Translucent backdrop tint
 /// - Ambient soft drop shadow

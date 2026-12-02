@@ -1,12 +1,13 @@
 use super::types::{GraphNode, NodeAlignment, ToolbarAction};
+use crate::viewport::ViewportTransform;
 use ui_core::{Rect, Vec2};
 
 pub fn world_to_screen(world: Vec2, pan: Vec2, zoom: f32, viewport_origin: Vec2) -> Vec2 {
-    viewport_origin + (world + pan) * zoom
+    ViewportTransform::new(viewport_origin, pan, zoom).world_to_screen(world)
 }
 
 pub fn screen_to_world(screen: Vec2, pan: Vec2, zoom: f32, viewport_origin: Vec2) -> Vec2 {
-    (screen - viewport_origin) * (1.0 / zoom) - pan
+    ViewportTransform::new(viewport_origin, pan, zoom).screen_to_world(screen)
 }
 
 pub fn input_pin_world_pos(node: &GraphNode, pin_idx: usize) -> Vec2 {

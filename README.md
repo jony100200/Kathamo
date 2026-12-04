@@ -17,6 +17,15 @@
 Kathamo is a native Rust UI framework for creative tools, AI applications and desktop software. Build professional interfaces with ready-made controls, workspaces and editors, without embedding a browser. You bring the application's functionality; Kathamo provides the interface.
 
 <p align="center">
+  <img src="assets/kathamo-glass-demo.gif" alt="Native 3D viewport with rotating geometry, lighting and live glass controls" width="800" />
+</p>
+
+<p align="center"><i>Real-time 3D rendering with native glass controls.</i><br/>
+<a href="assets/glass_viewport.jpg">Full-resolution screenshot</a> · <a href="examples/glass_viewport/">Demo source</a></p>
+
+## The Visual Motion Update
+
+<p align="center">
   <img src="assets/kathamo-visual-motion.gif" alt="Kathamo's native vector animation, scientific dashboards, chat interfaces, node graphs, visual Designer and studio controls" width="800" />
 </p>
 

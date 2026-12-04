@@ -50,10 +50,10 @@ impl InterfaceInspector {
     }
 
     /// Return the deepest element under the pointer, ordered by painted children.
-    pub fn hit_test<'a>(
-        snapshot: &'a UiInspectorSnapshot,
+    pub fn hit_test(
+        snapshot: &UiInspectorSnapshot,
         pos: Vec2,
-    ) -> Option<&'a UiInspectorNode> {
+    ) -> Option<&UiInspectorNode> {
         fn descend(node: &UiInspectorNode, pos: Vec2) -> Option<&UiInspectorNode> {
             if !node.bounds.contains(pos) {
                 return None;

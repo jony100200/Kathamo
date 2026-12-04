@@ -404,7 +404,7 @@ fn hex(v: &str) -> String {
     out
 }
 fn unhex(v: &str) -> Result<String, String> {
-    if v.len() % 2 != 0 {
+    if !v.len().is_multiple_of(2) {
         return Err("invalid encoded string".into());
     }
     let mut bytes = Vec::with_capacity(v.len() / 2);

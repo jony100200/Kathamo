@@ -654,7 +654,7 @@ pub fn fit_text(value: &str, max_width: f32, size: f32, strong: bool) -> String 
     let chars: Vec<char> = value.chars().collect();
     let (mut lo, mut hi) = (0usize, chars.len());
     while lo < hi {
-        let mid = (lo + hi + 1) / 2;
+        let mid = (lo + hi).div_ceil(2);
         let candidate: String = chars[..mid].iter().collect::<String>() + "…";
         if measure_text(&candidate, size, strong) <= max_width {
             lo = mid;
@@ -748,7 +748,7 @@ mod tests {
     #[test]
     fn fit_text_truncates_with_ellipsis_and_keeps_short_text() {
         assert_eq!(fit_text("Ongon", 500.0, 13.0, false), "Ongon");
-        let long = "claude-opus-reasoning-model-with-a-very-long-name";
+        let long = "demo-reasoning-model-with-a-very-long-name";
         let fitted = fit_text(long, 80.0, 13.0, false);
         assert!(fitted.ends_with('…'));
         assert!(measure_text(&fitted, 13.0, false) <= 80.0);
@@ -764,10 +764,10 @@ mod tests {
 
     #[test]
     fn initials_are_stable() {
-        assert_eq!(initials("Claude Code"), "CC");
-        assert_eq!(initials("codex"), "CO");
+        assert_eq!(initials("Cloud Client"), "CC");
+        assert_eq!(initials("builder"), "BU");
         assert_eq!(initials("open-code"), "OC");
-        assert_eq!(name_tint("codex"), name_tint("codex"));
+        assert_eq!(name_tint("builder"), name_tint("builder"));
     }
 
     #[test]

@@ -279,7 +279,7 @@ fn globals(f: &FrameInput, aspect: f32) -> Globals {
             0.0,
         ),
         (
-            trs(orb(3.14, 3.0, 2.1), 0.0, 0.0, 0.18),
+            trs(orb(std::f32::consts::PI, 3.0, 2.1), 0.0, 0.0, 0.18),
             [0.3, 0.65, 1.0, 1.0],
             1.0,
             0.0,

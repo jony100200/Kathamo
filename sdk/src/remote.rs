@@ -178,21 +178,20 @@ impl HttpReply {
 
     /// The body as JSON. A server-sent-events body yields its last `data:` line.
     pub fn json(&self) -> Result<Value, String> {
-        let text = self.text();
+        let text = String::from_utf8_lossy(&self.body);
         let is_sse = self
             .header("content-type")
             .is_some_and(|t| t.starts_with("text/event-stream"));
         let payload = if is_sse {
             text.lines()
-                .filter_map(|l| l.strip_prefix("data:"))
-                .last()
+                .rev()
+                .find_map(|l| l.strip_prefix("data:"))
                 .unwrap_or("")
                 .trim()
-                .to_string()
         } else {
-            text
+            text.as_ref()
         };
-        serde_json::from_str(&payload)
+        serde_json::from_str(payload)
             .map_err(|e| format!("reply is not JSON (HTTP {}): {e}", self.status))
     }
 }

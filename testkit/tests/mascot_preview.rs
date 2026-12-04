@@ -23,7 +23,14 @@ const MOODS: [Mood; 5] = [
     Mood::Sleeping,
 ];
 const AGENTS: [&str; 8] = [
-    "codex", "hermes", "kilo", "opencode", "qwen", "cline", "claude", "grok",
+    "builder",
+    "researcher",
+    "tester",
+    "editor",
+    "planner",
+    "operator",
+    "reviewer",
+    "analyst",
 ];
 const SIZES: [f32; 3] = [32.0, 44.0, 72.0];
 const PANEL_W: f32 = 1240.0;
@@ -67,7 +74,10 @@ fn panel(buf: &mut CommandBuffer, origin: Vec2, mode: ThemeMode, palette: ThemeP
     }
     let tones = [Tone::Good, Tone::Working, Tone::Warning, Tone::Bad];
     let labels = ["Ready", "Working", "Needs you", "Error"];
-    for (i, name) in ["Codex", "Hermes", "Kilo", "OpenCode"].iter().enumerate() {
+    for (i, name) in ["Builder", "Researcher", "Tester", "Editor"]
+        .iter()
+        .enumerate()
+    {
         let rect = Rect::from_min_size(
             Vec2::new(origin.x + 16.0 + i as f32 * 258.0, y),
             Vec2::new(246.0, 92.0),

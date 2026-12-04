@@ -1,12 +1,12 @@
 //! Kathamo Chat — Contemporary Native AI Chatbot UI Showcase
 //!
-//! A flagship ChatGPT/Claude-inspired desktop chat interface built exclusively
+//! A flagship native desktop chat interface built exclusively
 //! using the public Kathamo SDK (`use kathamo::prelude::*;`).
 //!
 //! Features:
 //! - Left collapsible sidebar (~250px) with Kathamo branding, New Chat CTA,
 //!   live search filtering, recent conversations, and user profile footer.
-//! - Top application bar with model switcher dropdown (Claude 3.5 Sonnet,
+//! - Top application bar with model switcher dropdown (Cloud Assistant,
 //!   Local Llama-3-8B, Kathamo Agent Core), telemetry stats, and artifacts toggle.
 //! - Central conversation stream with welcome empty state (interactive starter
 //!   cards), distinct user and assistant messages, Markdown typography,
@@ -154,7 +154,7 @@ fn run_headless_verification() {
     assert_eq!(runner.app.selected_model, ChatModel::LlamaLocal);
     runner.app.set_model(ChatModel::KathamoCore);
     assert_eq!(runner.app.selected_model, ChatModel::KathamoCore);
-    println!("✓ Model selector switching verified (ClaudeFast -> LlamaLocal -> KathamoCore).");
+    println!("✓ Model selector switching verified (CloudFast -> LlamaLocal -> KathamoCore).");
 
     // 10. Sidebar Collapse & Expand
     assert!(runner.app.ui.sidebar_expanded);

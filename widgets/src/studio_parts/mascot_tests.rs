@@ -33,13 +33,13 @@ fn working_pose_moves_over_time() {
         pose(Mood::Working, Some(0.5), 0.3)
     );
     assert_ne!(
-        frame("codex", Mood::Working, 0.0, &ptr),
-        frame("codex", Mood::Working, 0.5, &ptr)
+        frame("builder", Mood::Working, 0.0, &ptr),
+        frame("builder", Mood::Working, 0.5, &ptr)
     );
     // Same time, same frame: drawing is a pure function of time.
     assert_eq!(
-        frame("codex", Mood::Working, 0.5, &ptr),
-        frame("codex", Mood::Working, 0.5, &ptr)
+        frame("builder", Mood::Working, 0.5, &ptr),
+        frame("builder", Mood::Working, 0.5, &ptr)
     );
 }
 
@@ -49,13 +49,13 @@ fn reduced_motion_draws_a_still_pose() {
     motion::set_reduced_motion(true);
     for mood in MOODS {
         assert_eq!(
-            frame("hermes", mood, 0.0, &ptr),
-            frame("hermes", mood, 0.5, &ptr),
+            frame("researcher", mood, 0.0, &ptr),
+            frame("researcher", mood, 0.5, &ptr),
             "{mood:?} must not move under reduced motion"
         );
         assert_eq!(
-            frame("hermes", mood, 0.0, &ptr),
-            frame("hermes", mood, 7.3, &ptr)
+            frame("researcher", mood, 0.0, &ptr),
+            frame("researcher", mood, 7.3, &ptr)
         );
     }
     motion::set_reduced_motion(false);
@@ -63,11 +63,20 @@ fn reduced_motion_draws_a_still_pose() {
 
 #[test]
 fn identity_is_stable_and_names_differ() {
-    assert_eq!(identity("codex"), identity("codex"));
-    assert_eq!(identity("Codex"), identity("codex"));
-    assert_ne!(identity("codex").body, identity("hermes").body);
+    assert_eq!(identity("builder"), identity("builder"));
+    assert_eq!(identity("Builder"), identity("builder"));
+    assert_ne!(identity("builder").body, identity("researcher").body);
     let names = [
-        "codex", "hermes", "kilo", "opencode", "qwen", "cline", "claude", "grok", "agy", "dsh",
+        "builder",
+        "researcher",
+        "tester",
+        "editor",
+        "planner",
+        "operator",
+        "reviewer",
+        "analyst",
+        "designer",
+        "observer",
     ];
     let distinct = names.iter().map(|n| identity(n).body).collect::<Vec<_>>();
     let unique = distinct
@@ -97,7 +106,10 @@ fn each_mood_draws_distinctly_and_reports_hover() {
         position: Vec2::new(32.0, 32.0),
         ..PointerState::default()
     };
-    let frames: Vec<_> = MOODS.iter().map(|m| frame("kilo", *m, 1.0, &ptr)).collect();
+    let frames: Vec<_> = MOODS
+        .iter()
+        .map(|m| frame("tester", *m, 1.0, &ptr))
+        .collect();
     for (i, f) in frames.iter().enumerate() {
         assert!(f.len() > 8, "{:?} drew too little", MOODS[i]);
         assert!(
@@ -114,7 +126,7 @@ fn each_mood_draws_distinctly_and_reports_hover() {
         &ptr,
     );
     let rect = Rect::from_min_size(Vec2::new(10.0, 10.0), Vec2::splat(44.0));
-    assert!(mascot(&mut s, rect, "kilo", Mood::Ready, 0.0).hovered);
+    assert!(mascot(&mut s, rect, "tester", Mood::Ready, 0.0).hovered);
 }
 
 #[test]
@@ -140,7 +152,7 @@ fn agent_card_mood_overrides_tone() {
             &ptr,
         );
         let rect = Rect::from_min_size(Vec2::ZERO, Vec2::new(320.0, 120.0));
-        let (n, src, lbl, det) = ("codex", "CLI", "Limit reached", "resets at 14:00");
+        let (n, src, lbl, det) = ("builder", "CLI", "Limit reached", "resets at 14:00");
         match mood {
             Some(m) => agent_card_with_mood(&mut s, rect, n, src, lbl, Tone::Warning, m, det),
             None => agent_card(&mut s, rect, n, src, lbl, Tone::Warning, det),

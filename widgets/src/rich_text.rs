@@ -33,12 +33,12 @@ impl MarkdownView {
         let mut code = false;
         for line in self.source.lines() {
             let trimmed = line.trim();
-            if trimmed.starts_with("```") {
+            if let Some(language) = trimmed.strip_prefix("```") {
                 code = !code;
-                if !trimmed[3..].is_empty() {
+                if !language.is_empty() {
                     draw_text(
                         buf,
-                        trimmed[3..].to_owned(),
+                        language.to_owned(),
                         Vec2::new(bounds.min.x + 12.0, y),
                         10.0,
                         pal.text_muted,

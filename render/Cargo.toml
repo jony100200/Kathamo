@@ -15,10 +15,14 @@ rustybuzz = "0.20.1"
 pollster = "1.0.1"
 softbuffer = "0.4"
 resvg = { version = "0.48.1", default-features = false }
+# Already in the SVG stack; use the same curve geometry for path hit testing.
+kurbo = "0.13.1"
+lyon_tessellation = { version = "1.0.22", optional = true }
 
 [dev-dependencies]
 naga = { version = "22.1", features = ["wgsl-in"] }
 
 [features]
+vector-mesh = ["dep:lyon_tessellation"]
 # Compile the core fonts into the binary (always on for Android).
 embedded-fonts = []

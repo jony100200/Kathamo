@@ -7,15 +7,16 @@ use std::collections::VecDeque;
 
 /// Type alias for pure state reducers.
 pub type Reducer<S, A> = fn(&mut S, &A);
+type StateListener<S> = Box<dyn Fn(&S)>;
 
 /// Deterministic Redux store for studio applications.
 pub struct Store<S, A> {
     state: S,
     reducer: Reducer<S, A>,
-    listeners: Vec<Box<dyn Fn(&S)>>,
+    listeners: Vec<StateListener<S>>,
 }
 
-impl<S: Clone, A> Store<S, A> {
+impl<S, A> Store<S, A> {
     pub fn new(initial_state: S, reducer: Reducer<S, A>) -> Self {
         Self {
             state: initial_state,

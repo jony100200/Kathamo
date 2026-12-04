@@ -39,7 +39,7 @@ fn test_search_field() {
     let mut s1 = make_studio(&mut buf, &ptr1);
     let rect = Rect::from_min_size(Vec2::ZERO, Vec2::new(200.0, 36.0));
     assert!(search_field(&mut s1, rect, "cargo test", "Search...", true).clicked);
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let ptr2 = PointerState::default();
@@ -66,7 +66,7 @@ fn test_segmented() {
         ),
         Some(1)
     );
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let ptr2 = PointerState::default();
@@ -81,7 +81,7 @@ fn test_channel_row() {
     let mut s1 = make_studio(&mut buf, &ptr1);
     let rect = Rect::from_min_size(Vec2::ZERO, Vec2::new(220.0, 36.0));
     assert!(channel_row(&mut s1, rect, "general-discussion", 5, true).clicked);
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let ptr2 = PointerState::default();
@@ -118,7 +118,7 @@ fn test_task_card() {
         )
         .clicked
     );
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let ptr2 = PointerState::default();
@@ -156,7 +156,7 @@ fn test_agent_card() {
         )
         .clicked
     );
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let ptr2 = PointerState::default();
@@ -196,7 +196,7 @@ fn test_model_card() {
         )
         .clicked
     );
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let ptr2 = PointerState::default();
@@ -233,7 +233,7 @@ fn test_composer() {
         false,
     );
     assert!(out_send.send && !out_send.stop);
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let mut s2 = make_studio(&mut buf2, &ptr_send);
@@ -258,7 +258,7 @@ fn test_code_block() {
     let mut s1 = make_studio(&mut buf, &ptr1);
     let (height, copy_hit) = code_block(&mut s1, 0.0, 0.0, 300.0, "rust", &lines);
     assert!(height > 60.0 && copy_hit.clicked);
-    assert!(buf.len() > 0);
+    assert!(!buf.is_empty());
 
     let mut buf2 = CommandBuffer::default();
     let ptr2 = PointerState::default();
@@ -294,7 +294,7 @@ fn test_message_block() {
         "Please analyze the memory layout",
         false,
     );
-    assert!(h_user > 40.0 && buf_user.len() > 0);
+    assert!(h_user > 40.0 && !buf_user.is_empty());
 
     let mut buf_model = CommandBuffer::default();
     let mut s_model = make_studio(&mut buf_model, &ptr);

@@ -75,13 +75,8 @@ impl TerminalBuffer {
     }
 
     pub fn draw_text(&mut self, x: usize, y: usize, text: &str, fg: Color, bg: Color, bold: bool) {
-        let mut cur_x = x;
-        for ch in text.chars() {
-            if cur_x >= self.cols {
-                break;
-            }
+        for (cur_x, ch) in (x..self.cols).zip(text.chars()) {
             self.set_cell(cur_x, y, ch, fg, bg, bold);
-            cur_x += 1;
         }
     }
 
@@ -210,7 +205,7 @@ impl AgentTuiApp {
                 name: "KATHAMO-ROUTER",
                 role: "Supervisor & Fleet Coordinator",
                 status: "Orchestrating Agents",
-                model: "Claude 3.5 Sonnet (Fleet Lead)",
+                model: "Cloud Assistant (Fleet Lead)",
                 tokens_sec: 28.4,
                 accent: pal.accent,
             },
@@ -373,8 +368,8 @@ impl AgentTuiApp {
             pal.canvas,
         );
 
-        let mut log_y = header_h + 1;
         for (idx, line) in self.stream_tokens.iter().enumerate() {
+            let log_y = header_h + 1 + idx;
             if log_y >= header_h + middle_h - 9 {
                 break;
             }
@@ -387,7 +382,6 @@ impl AgentTuiApp {
 
             buf.draw_text(stream_x + 2, log_y, "▶", prefix_color, pal.canvas, true);
             buf.draw_text(stream_x + 4, log_y, line, pal.text, pal.canvas, false);
-            log_y += 1;
         }
 
         // Staged Code Patch Diff Sub-box

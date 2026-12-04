@@ -16,13 +16,14 @@ Choose the interface closest to the application you want to build. Run these exa
 | A 3D editing workspace | [Spatial 3D](spatial_3d.rs) | `cargo run --release -p kathamo --example spatial_3d -- --native` |
 | A node-based workflow editor | [Procedural Editor](procedural_editor.rs) | `cargo run --release -p kathamo --example procedural_editor -- --native` |
 | A video editing workspace | [Video Editor](video_editor.rs) | `cargo run --release -p kathamo --example video_editor -- --native` |
+| A scientific dashboard | [Scientific Workstation](scientific_workstation.rs) | `cargo run --release -p kathamo --example scientific_workstation` |
 | A desktop tool | [Desktop App](desktop_app.rs) | `cargo run --release -p kathamo --example desktop_app -- --native` |
 | A desktop launcher | [Kolpona Shell](kolpona_shell.rs) | `cargo run --release -p kathamo --example kolpona_shell -- --native` |
 | A form with bound controls | [Interactive UI](interactive_ui.rs) | `cargo run --release -p kathamo --example interactive_ui -- --native` |
 | A studio component library | [Studio Kit](studio_kit.rs) | `cargo run --release -p kathamo --example studio_kit -- --native` |
 | A terminal interface | [Agent TUI](agent_tui.rs) | `cargo run --release -p kathamo --example agent_tui` |
 
-These are 13 runnable SDK examples. Some use sample data and simulated application behavior; connect your own backend to create a complete editor or AI application. The first build compiles dependencies.
+These are 14 runnable SDK examples. Some use sample data and simulated application behavior; connect your own backend to create a complete editor or AI application. The first build compiles dependencies.
 
 ## What to try
 

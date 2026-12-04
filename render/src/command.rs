@@ -89,6 +89,36 @@ pub enum DrawCommand {
         uv_rect: Rect,
         tint: Color,
     },
+    /// Draw cached image/vector pixels at an affine pose without re-rasterization.
+    AffineImage {
+        quad: crate::AffineImage,
+        texture_id: u64,
+        uv_rect: Rect,
+        tint: Color,
+    },
+    /// Retained triangle mesh, direct GPU rasterization (single-sample solid paint).
+    #[cfg(feature = "vector-mesh")]
+    VectorMesh {
+        mesh: crate::VectorMesh,
+        transform: crate::VectorTransform,
+        color: Color,
+    },
+    /// Direct two-to-four-stop linear or radial mesh paint.
+    #[cfg(feature = "vector-mesh")]
+    GradientMesh {
+        mesh: crate::VectorMesh,
+        transform: crate::VectorTransform,
+        gradient: crate::MeshGradient,
+    },
+}
+
+/// Byte offsets are bounded by the frame arena's one-MiB limit.
+/// Retain a native-width command index so insertion cannot truncate it.
+#[derive(Debug, Clone, Copy)]
+struct TextSpan {
+    command: usize,
+    start: u32,
+    end: u32,
 }
 
 /// Per-frame text storage counters. Counts growth requests on the borrowed
@@ -114,7 +144,7 @@ pub struct CommandBuffer {
     disable_text_recycling: bool,
     arena_enabled: bool,
     arena: String,
-    arena_ranges: Vec<(usize, std::ops::Range<usize>)>,
+    arena_ranges: Vec<TextSpan>,
     materialized: std::sync::OnceLock<Vec<DrawCommand>>,
 }
 
@@ -157,7 +187,9 @@ impl CommandBuffer {
         }
         let start = self.text_scratch.len();
         for index in self.borrowed_text_indices.drain(..) {
-            let Some(DrawCommand::Text { text, .. }) = self.commands.get_mut(index) else {
+            let Some(DrawCommand::Text { text, .. } | DrawCommand::StyledText { text, .. }) =
+                self.commands.get_mut(index)
+            else {
                 continue;
             };
             let mut text = std::mem::take(text);
@@ -175,8 +207,7 @@ impl CommandBuffer {
         self.text_scratch[start..].reverse();
     }
 
-    /// Borrowed text submission reuses a previous frame's allocation.
-    pub fn push_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color, strong: bool) {
+    fn borrow_text(&mut self, text: &str) -> String {
         if self.arena_enabled && self.arena_ranges.len() < 16384 {
             let start = self.arena.len();
             if let Some(end) = start
@@ -191,15 +222,12 @@ impl CommandBuffer {
                     }
                 }
                 self.arena.push_str(text);
-                self.arena_ranges.push((self.commands.len(), start..end));
-                self.push(DrawCommand::Text {
-                    text: String::new(),
-                    pos,
-                    size,
-                    color,
-                    strong,
+                self.arena_ranges.push(TextSpan {
+                    command: self.commands.len(),
+                    start: start as u32,
+                    end: end as u32,
                 });
-                return;
+                return String::new();
             }
         }
         let mut owned = self.text_scratch.pop().unwrap_or_default();
@@ -215,12 +243,39 @@ impl CommandBuffer {
         if !self.disable_text_recycling && self.borrowed_text_indices.len() < 4096 {
             self.borrowed_text_indices.push(self.commands.len());
         }
+        owned
+    }
+
+    /// Borrowed text submission reuses a previous frame's allocation.
+    pub fn push_text(&mut self, text: &str, pos: Vec2, size: f32, color: Color, strong: bool) {
+        let text = self.borrow_text(text);
         self.push(DrawCommand::Text {
-            text: owned,
+            text,
             pos,
             size,
             color,
             strong,
+        });
+    }
+
+    /// Styled text shares the same bounded string pool and optional frame arena.
+    pub fn push_styled_text(
+        &mut self,
+        text: &str,
+        pos: Vec2,
+        size: f32,
+        color: Color,
+        face: crate::text::Face,
+        tracking: f32,
+    ) {
+        let text = self.borrow_text(text);
+        self.push(DrawCommand::StyledText {
+            text,
+            pos,
+            size,
+            color,
+            face,
+            tracking,
         });
     }
 
@@ -275,9 +330,9 @@ impl CommandBuffer {
     pub fn insert(&mut self, index: usize, cmd: DrawCommand) {
         self.materialized.take();
         if index <= self.commands.len() {
-            for (tracked, _) in &mut self.arena_ranges {
-                if *tracked >= index {
-                    *tracked += 1;
+            for span in &mut self.arena_ranges {
+                if span.command >= index {
+                    span.command += 1;
                 }
             }
             for tracked in &mut self.borrowed_text_indices {
@@ -300,7 +355,10 @@ impl CommandBuffer {
             self.render_commands()
                 .map(|(cmd, arena_text)| {
                     let mut owned = cmd.clone();
-                    if let (DrawCommand::Text { text, .. }, Some(value)) = (&mut owned, arena_text)
+                    if let (
+                        DrawCommand::Text { text, .. } | DrawCommand::StyledText { text, .. },
+                        Some(value),
+                    ) = (&mut owned, arena_text)
                     {
                         text.push_str(value);
                     }
@@ -314,8 +372,10 @@ impl CommandBuffer {
     pub(crate) fn render_commands(&self) -> impl Iterator<Item = (&DrawCommand, Option<&str>)> {
         let mut ranges = self.arena_ranges.iter().peekable();
         self.commands.iter().enumerate().map(move |(i, cmd)| {
-            let text = if ranges.peek().is_some_and(|(index, _)| *index == i) {
-                ranges.next().map(|(_, range)| &self.arena[range.clone()])
+            let text = if ranges.peek().is_some_and(|span| span.command == i) {
+                ranges
+                    .next()
+                    .map(|span| &self.arena[span.start as usize..span.end as usize])
             } else {
                 None
             };
@@ -392,6 +452,48 @@ impl CommandBuffer {
 #[cfg(test)]
 mod scratch_tests {
     use super::*;
+    #[test]
+    fn compact_frame_span_storage() {
+        let old = std::mem::size_of::<(usize, std::ops::Range<usize>)>();
+        let new = std::mem::size_of::<TextSpan>();
+        assert!(new <= old);
+        eprintln!("frame span: {old} -> {new} bytes");
+    }
+    #[test]
+    fn styled_text_shares_storage_and_preserves_metadata() {
+        let mut buf = CommandBuffer::new();
+        for arena in [false, true] {
+            buf.clear();
+            buf.set_text_arena(arena);
+            for _ in 0..2 {
+                buf.push_styled_text(
+                    "বাংলা",
+                    Vec2::ZERO,
+                    14.,
+                    Color::WHITE,
+                    crate::text::Face::Regular,
+                    0.5,
+                );
+                assert!(
+                    matches!(&buf.commands()[0],DrawCommand::StyledText{text,tracking,..} if text=="বাংলা"&&*tracking==0.5)
+                );
+                if arena {
+                    assert_eq!(buf.frame_text_stats().arena_texts, 1);
+                }
+                buf.clear();
+            }
+            buf.push_styled_text(
+                "বাংলা",
+                Vec2::ZERO,
+                14.,
+                Color::WHITE,
+                crate::text::Face::Regular,
+                0.5,
+            );
+            assert_eq!(buf.frame_text_stats().grew, 0);
+            assert_eq!(buf.frame_text_stats().reused, 1);
+        }
+    }
     #[test]
     fn arena_preserves_unicode_order_insert_clone_and_mode_changes() {
         let mut buf = CommandBuffer::new();

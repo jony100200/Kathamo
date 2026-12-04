@@ -61,7 +61,7 @@ fn encode_field(value: &str) -> String {
 }
 
 fn decode_field(value: &str) -> Result<String, String> {
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err("invalid encoded workspace field".into());
     }
     let mut bytes = Vec::with_capacity(value.len() / 2);
@@ -922,8 +922,8 @@ impl WorkspaceHost {
         let ws = &mut self.workspaces[self.active_workspace_idx];
         // Text/code surfaces can consume Tab for indentation. Ctrl+Tab always
         // traverses panes, and unhandled Tab retains the normal pane traversal.
-        if key == Key::Tab && !modifiers.ctrl && !modifiers.alt && !modifiers.command {
-            if self
+        if key == Key::Tab && !modifiers.ctrl && !modifiers.alt && !modifiers.command
+            && self
                 .focused_panel_id
                 .as_ref()
                 .and_then(|id| ws.editors.get_mut(id))
@@ -931,7 +931,6 @@ impl WorkspaceHost {
             {
                 return true;
             }
-        }
         if key == Key::Tab && !modifiers.alt && !modifiers.command {
             let mut ids = Vec::new();
             collect_node_panels(&ws.dock_tree.root, &mut ids);

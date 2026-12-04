@@ -21,7 +21,7 @@ fn create_rust_conversation() -> ChatConversation {
         "conv_rust",
         "Rust Concurrent Raycaster",
         "Rayon BVH acceleration & zero-allocation",
-        ChatModel::ClaudeFast,
+        ChatModel::CloudFast,
         "10 mins ago",
     );
     conv.is_pinned = true;
@@ -220,7 +220,7 @@ fn create_general_bengali_conversation() -> ChatConversation {
         "conv_bengali",
         "Quick Setup & Bengali Support",
         "Bilingual text shaping & HarfBuzz verification",
-        ChatModel::ClaudeFast,
+        ChatModel::CloudFast,
         "2 days ago",
     );
 

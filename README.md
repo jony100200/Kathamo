@@ -56,19 +56,20 @@ Drag to orbit the scene, scroll to zoom, or change the lighting. The first build
 
 | Try next | Command |
 | --- | --- |
+| Scientific workstation | `cargo run --release -p kathamo --example scientific_workstation` |
 | Visual interface designer | `cargo run --release -p kathamo --example visual_designer` |
 | Game editor workspace | `cargo run --release -p kathamo --example kathamo_forge` |
 | AI chat interface | `cargo run --release -p kathamo --example kathamo_chat` |
 | Creative editor workspace | `cargo run --release -p kathamo --example creative_2d -- --native` |
 
-Browse all [13 SDK examples](examples/). These demonstrate interface capabilities; they do not include complete painting, game, video or AI engines.
+Browse all [14 SDK examples](examples/). These demonstrate interface capabilities; they do not include complete painting, game, video or AI engines.
 
 ## Build your own app
 
 ```bash
 cargo new my-app
 cd my-app
-cargo add kathamo --git https://github.com/jony100200/Kathamo --tag v0.1.0-preview.1
+cargo add kathamo --git https://github.com/jony100200/Kathamo --tag v0.1.0-preview.2
 ```
 
 Follow the [first application tutorial](docs/GETTING_STARTED.md) for complete Rust code, workspace examples, customization and troubleshooting.
@@ -77,17 +78,17 @@ Follow the [first application tutorial](docs/GETTING_STARTED.md) for complete Ru
 
 ## What's new
 
-**The Performance Update (v0.1.0-preview.1)** brings more efficient large collections, less repeated interface work, adjustable GPU resource budgets and canvas undo/redo.
+**The Visual Motion Update (v0.1.0-preview.2)** adds full-color SVG, editable vector paths, keyframe and motion controls, animated typography, scientific charts and tables, and a lighter rendering runtime. [Download the source release](https://github.com/jony100200/Kathamo/releases/tag/v0.1.0-preview.2).
 
 ## What's next?
 
-Coming next: richer creator controls, easier visual app design, better workspaces, agent integration and broader platform support.
+**The Creator Update — upcoming:** richer creative editing controls and workspaces. Further updates will expand the visual Designer, accessibility and platform support.
 
 [Explore the roadmap](ROADMAP.md) · [Read what's new](CHANGELOG.md)
 
 ## Platform support
 
-Windows is the currently qualified desktop platform. Linux compatibility is not yet maintainer-verified. The Android demo has run on an emulator; real-device support needs further validation. See the [getting-started guide](docs/GETTING_STARTED.md) for platform details.
+Windows native-window operation is qualified. Linux library and headless GPU tests have passed; native Linux window interaction remains unqualified. Intel Arc Pro B60 (DirectX 12) and NVIDIA RTX 4060 Ti (Vulkan on Linux) have been tested. The Android demo has run on an emulator; real-device support needs further validation. See the [getting-started guide](docs/GETTING_STARTED.md) for platform details.
 
 ## Help shape Kathamo
 

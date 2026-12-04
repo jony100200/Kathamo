@@ -2,6 +2,7 @@
 //! swapchain images, staging allocations, and application-owned external textures.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default)]
 pub struct GpuResourceBudget {
     /// Persistent RGBA8 images uploaded by the application. None preserves legacy behavior.
     pub max_owned_image_bytes: Option<u64>,
@@ -11,15 +12,6 @@ pub struct GpuResourceBudget {
     pub max_backdrop_bytes: Option<u64>,
 }
 
-impl Default for GpuResourceBudget {
-    fn default() -> Self {
-        Self {
-            max_owned_image_bytes: None,
-            max_geometry_bytes: None,
-            max_backdrop_bytes: None,
-        }
-    }
-}
 
 impl GpuResourceBudget {
     /// Opt-in policy for a UI sharing hardware with inference or creative compute.

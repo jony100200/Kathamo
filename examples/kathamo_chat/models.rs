@@ -1,14 +1,13 @@
 //! Kathamo Chat — Data Models & Architecture
 //!
-//! Complies with Rob Pike's Rule 5 ("Data Dominates") and KS Application
-//! Architecture Standard ("Content is Data, Systems are Code").
+//! Keep application content separate from rendering and interaction state.
 
 use ui_widgets::rich_text::ChatRole;
 
 /// Supported simulated AI models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatModel {
-    ClaudeFast,
+    CloudFast,
     LlamaLocal,
     KathamoCore,
 }
@@ -16,7 +15,7 @@ pub enum ChatModel {
 impl ChatModel {
     pub fn display_name(&self) -> &'static str {
         match self {
-            Self::ClaudeFast => "Claude 3.5 Sonnet (Fast)",
+            Self::CloudFast => "Cloud Assistant (Fast)",
             Self::LlamaLocal => "Local Llama 3 (8B)",
             Self::KathamoCore => "Kathamo Agent Core",
         }
@@ -24,7 +23,7 @@ impl ChatModel {
 
     pub fn short_name(&self) -> &'static str {
         match self {
-            Self::ClaudeFast => "Claude 3.5",
+            Self::CloudFast => "Cloud Assistant",
             Self::LlamaLocal => "Llama-3-8B",
             Self::KathamoCore => "Kathamo Core",
         }
@@ -32,14 +31,14 @@ impl ChatModel {
 
     pub fn badge(&self) -> &'static str {
         match self {
-            Self::ClaudeFast => "Cloud • 200K",
+            Self::CloudFast => "Cloud • 200K",
             Self::LlamaLocal => "Local GPU • 8K",
             Self::KathamoCore => "Built-in • Fast",
         }
     }
 
     pub fn all() -> [Self; 3] {
-        [Self::ClaudeFast, Self::LlamaLocal, Self::KathamoCore]
+        [Self::CloudFast, Self::LlamaLocal, Self::KathamoCore]
     }
 }
 

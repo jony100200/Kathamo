@@ -87,6 +87,31 @@ fn out_color(rgb: vec3<f32>, a: f32) -> vec4<f32> {
 fn fs_main(i: VsOut) -> @location(0) vec4<f32> {
     let mode = i32(i.extra.y + 0.5);
     let aa = globals.aa;
+    if (mode == 8) {
+        var t = select(i.shape.x, length(i.shape.xy), i.extra.x > 0.5);
+        if (i.shape.z > 1.5) {
+            t = 1.0 - abs((t - floor(t * 0.5) * 2.0) - 1.0);
+        } else if (i.shape.z > 0.5) {
+            t = fract(t);
+        } else {
+            t = clamp(t, 0.0, 1.0);
+        }
+        var c = i.effect;
+        if (t < i.radii.x) {
+            c = i.color;
+        } else if (t < i.radii.y) {
+            c = mix(i.color, i.color2, (t-i.radii.x)/(i.radii.y-i.radii.x));
+        } else if (t < i.radii.z) {
+            c = mix(i.color2, i.gradient_color, (t-i.radii.y)/(i.radii.z-i.radii.y));
+        } else if (t < i.radii.w) {
+            c = mix(i.gradient_color, i.effect, (t-i.radii.z)/(i.radii.w-i.radii.z));
+        }
+        return out_color(c.rgb,c.a);
+    }
+    if (mode == 7) {
+        // Retained triangle mesh; the hardware rasterizer owns coverage.
+        return out_color(i.color.rgb, i.color.a);
+    }
     if (mode == 5) {
         // Distance-feathered analytical shadow: a single quad, no blur render targets.
         let d = sd_round_box(i.world - i.shape.xy, i.shape.zw, i.radii);

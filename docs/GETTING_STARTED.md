@@ -9,7 +9,7 @@ Install [Rust](https://rustup.rs/) and [Git](https://git-scm.com/downloads). On 
 ```bash
 cargo new kathamo-hello
 cd kathamo-hello
-cargo add kathamo --git https://github.com/jony100200/Kathamo --tag v0.1.0-preview.1
+cargo add kathamo --git https://github.com/jony100200/Kathamo --tag v0.1.0-preview.2
 ```
 
 Replace `src/main.rs` with:
@@ -61,6 +61,7 @@ Clone the [repository](https://github.com/jony100200/Kathamo) and run examples f
 | A node-based workflow tool | [Procedural Editor](../examples/procedural_editor.rs) |
 | An animation or video interface | [Video Editor](../examples/video_editor.rs) |
 | An AI chat application | [Kathamo Chat](../examples/kathamo_chat/) |
+| A scientific dashboard | [Scientific Workstation](../examples/scientific_workstation.rs) |
 | A general desktop application | [Desktop App](../examples/desktop_app.rs) |
 | A custom interface designed visually | [Visual Designer](../examples/visual_designer.rs) |
 
@@ -96,10 +97,20 @@ The designer exports interface layouts, not a complete application's business lo
 
 For API details and examples, use the [developer reference](../AGENT_GUIDE.md). For automated interface design and inspection, see [agent skills](../skills/README.md).
 
-## 5. Platform support and troubleshooting
+## 5. Optional vector and motion features
+
+The default SDK includes full-color SVG assets, vector paths, cached paint, keyframe tracks, motion sequences, scientific charts and interactive vector/keyframe controls. Enable `aivn` for optional procedural presentation effects and `vector-mesh` for direct mesh rendering. Applications own their documents and history; use the existing examples and public SDK types to integrate these controls.
+
+```bash
+cargo add kathamo --git https://github.com/jony100200/Kathamo --tag v0.1.0-preview.2 --features aivn,vector-mesh
+```
+
+Direct mesh gradients support two to four stops; the cached paint path supports larger gradients. GPU multisampling is optional and budgeted. See [What's new](../CHANGELOG.md) for current capabilities and limitations.
+
+## 6. Platform support and troubleshooting
 
 - **Windows:** the currently qualified desktop platform. The default renderer prefers a low-power adapter and can fall back to CPU rendering when compatible GPU initialization fails.
-- **Linux:** community testing is welcome; maintainer qualification remains pending.
+- **Linux:** library and headless GPU rendering tests passed with NVIDIA Vulkan. Native window interaction remains unqualified.
 - **Android:** the [Android demo](../examples/android_demo/) has been exercised on an emulator. Build with `pwsh tools/android/build_apk.ps1` after installing the required Android tooling. Real-device support is not yet qualified.
 - **Other desktop targets:** do not assume support without testing on your target platform.
 

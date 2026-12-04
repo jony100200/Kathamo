@@ -92,6 +92,8 @@ struct DeviceState {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    #[cfg(feature = "vector-mesh")]
+    msaa_pipeline: Option<wgpu::RenderPipeline>,
     bind_group: wgpu::BindGroup,
     image_layout: wgpu::BindGroupLayout,
     atlas_view: wgpu::TextureView,
@@ -130,6 +132,10 @@ pub struct GpuBackend {
     cache_evictions: u64,
     use_clock: u64,
     backdrop: Option<(BackdropBlur, wgpu::BindGroup)>,
+    #[cfg(feature = "vector-mesh")]
+    msaa_limit: u64,
+    #[cfg(feature = "vector-mesh")]
+    msaa_target: Option<(wgpu::Texture, wgpu::TextureView)>,
 
     packer: ShelfPacker,
     slots: HashMap<AtlasKey, Option<Slot>>,
@@ -252,7 +258,7 @@ impl DeviceState {
             flag.store(true, Ordering::SeqCst);
         });
 
-        let copy_src = surface.map_or(true, |s| {
+        let copy_src = surface.is_none_or(|s| {
             s.get_capabilities(&adapter)
                 .usages
                 .contains(wgpu::TextureUsages::COPY_SRC)
@@ -432,35 +438,51 @@ impl DeviceState {
             3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
             6 => Float32x4, 7 => Float32x2
         ];
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("kolpona-ui-pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: "vs_main",
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &attributes,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: "fs_main",
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let make_pipeline = |count| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("kolpona-ui-pipeline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: "vs_main",
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attributes,
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: "fs_main",
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count,
+                    ..Default::default()
+                },
+                multiview: None,
+                cache: None,
+            })
+        };
+
+        let pipeline = make_pipeline(1);
+        #[cfg(feature = "vector-mesh")]
+        let msaa_pipeline = adapter
+            .get_texture_format_features(format)
+            .flags
+            .contains(
+                wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
+                    | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+            )
+            .then(|| make_pipeline(4));
 
         let vbuf = Self::make_buffer(&device, INITIAL_VERTEX_BYTES, wgpu::BufferUsages::VERTEX);
         let ibuf = Self::make_buffer(&device, INITIAL_INDEX_BYTES, wgpu::BufferUsages::INDEX);
@@ -470,6 +492,8 @@ impl DeviceState {
             device,
             queue,
             pipeline,
+            #[cfg(feature = "vector-mesh")]
+            msaa_pipeline,
             bind_group,
             image_layout: bgl,
             atlas_view,
@@ -579,6 +603,10 @@ impl GpuBackend {
             cache_evictions: 0,
             use_clock: 0,
             backdrop: None,
+            #[cfg(feature = "vector-mesh")]
+            msaa_limit: 0,
+            #[cfg(feature = "vector-mesh")]
+            msaa_target: None,
             packer: ShelfPacker::default(),
             slots: HashMap::new(),
             uploads: Vec::new(),
@@ -720,6 +748,10 @@ impl GpuBackend {
             },
             ..GpuResourceStats::default()
         };
+        #[cfg(feature = "vector-mesh")]
+        {
+            stats.offscreen_bytes = stats.offscreen_bytes.saturating_add(self.mesh_msaa_bytes());
+        }
         for image in self.images.values() {
             if image._texture.is_some() {
                 stats.owned_images += 1;
@@ -734,6 +766,64 @@ impl GpuBackend {
             }
         }
         stats
+    }
+
+    /// Opt into 4x hardware multisampling for the entire frame, with a strict
+    /// additional attachment byte budget. Zero disables and releases it.
+    /// A resize beyond the budget uses the original single-sample path.
+    #[cfg(feature = "vector-mesh")]
+    pub fn set_mesh_msaa_budget(&mut self, bytes: u64) -> Result<(), String> {
+        if bytes > 0 && self.dev.msaa_pipeline.is_none() {
+            return Err("4x MSAA unsupported on this target".into());
+        }
+        self.msaa_limit = bytes;
+        self.prepare_msaa();
+        Ok(())
+    }
+    #[cfg(feature = "vector-mesh")]
+    pub fn mesh_msaa_bytes(&self) -> u64 {
+        self.msaa_target.as_ref().map_or(0, |(t, _)| {
+            u64::from(t.width()) * u64::from(t.height()) * 16
+        })
+    }
+    #[cfg(feature = "vector-mesh")]
+    fn prepare_msaa(&mut self) {
+        let bytes = u64::from(self.width)
+            .saturating_mul(u64::from(self.height))
+            .saturating_mul(16);
+        if self.msaa_limit == 0
+            || bytes > self.msaa_limit
+            || bytes == 0
+            || self.dev.msaa_pipeline.is_none()
+            || self.is_device_lost()
+        {
+            self.msaa_target = None;
+            return;
+        }
+        if self
+            .msaa_target
+            .as_ref()
+            .is_some_and(|(t, _)| t.width() == self.width && t.height() == self.height)
+        {
+            return;
+        }
+        self.msaa_target = None;
+        let t = self.dev.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("kathamo-msaa"),
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 4,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.dev.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let v = t.create_view(&Default::default());
+        self.msaa_target = Some((t, v));
     }
 
     pub fn resource_budget(&self) -> GpuResourceBudget {
@@ -1380,6 +1470,100 @@ impl GpuBackend {
         );
     }
 
+    fn tess_affine_image(&mut self, quad: crate::AffineImage, uv_rect: Rect, tint: Color) {
+        if tint.a == 0 {
+            return;
+        }
+        let template = Vertex {
+            pos: [0.0; 2],
+            shape: [0.0; 4],
+            radii: [0.0; 4],
+            color: color_f32(tint),
+            color2: [0.0; 4],
+            gradient_color: [0.0; 4],
+            effect: [0.0; 4],
+            extra: [0.0, 3.0],
+        };
+        self.push_quad(
+            quad.corners(),
+            template,
+            Some([
+                [uv_rect.min.x, uv_rect.min.y],
+                [uv_rect.max.x, uv_rect.min.y],
+                [uv_rect.max.x, uv_rect.max.y],
+                [uv_rect.min.x, uv_rect.max.y],
+            ]),
+        );
+    }
+
+    #[cfg(feature = "vector-mesh")]
+    fn tess_vector_mesh(
+        &mut self,
+        mesh: &crate::VectorMesh,
+        transform: crate::VectorTransform,
+        color: Color,
+        gradient: Option<&crate::MeshGradient>,
+    ) {
+        if gradient.is_none() && color.a == 0 {
+            return;
+        }
+        let Some(bounds) = mesh.transform_bounds(transform) else {
+            return;
+        };
+        let view = Rect::from_min_size(
+            Vec2::ZERO,
+            Vec2::new(
+                self.width as f32 / self.scale,
+                self.height as f32 / self.scale,
+            ),
+        );
+        if !bounds.intersects(view) {
+            return;
+        }
+        if self.vertices.len() > u32::MAX as usize - mesh.points().len()
+            || self.indices.len() > u32::MAX as usize - mesh.indices().len()
+        {
+            return;
+        }
+        let base = self.vertices.len() as u32;
+        let mut template = Vertex {
+            pos: [0.0; 2],
+            shape: [0.0; 4],
+            radii: [0.0; 4],
+            color: color_f32(color),
+            color2: [0.0; 4],
+            gradient_color: [0.0; 4],
+            effect: [0.0; 4],
+            extra: [0.0, 7.0],
+        };
+        if let Some(g) = gradient {
+            let (offsets, colors, spread, radial) = g.parameters();
+            template.radii = offsets;
+            template.color = colors[0];
+            template.color2 = colors[1];
+            template.gradient_color = colors[2];
+            template.effect = colors[3];
+            template.shape[2] = spread;
+            template.extra = [radial, 8.0];
+        }
+        self.vertices.extend(mesh.points().iter().map(|&p| {
+            let mut vertex = template;
+            if let Some(g) = gradient {
+                let q = g.coordinates(p);
+                vertex.shape[0] = q.x;
+                vertex.shape[1] = q.y;
+            }
+            let p = crate::VectorMesh::map(transform, p);
+            vertex.pos = [p.x, p.y];
+            vertex
+        }));
+        self.indices
+            .extend(mesh.indices().iter().map(|&i| base + u32::from(i)));
+        if let Some(b) = self.batches.last_mut() {
+            b.end = self.indices.len() as u32;
+        }
+    }
+
     fn tess_backdrop(&mut self, rect: Rect, radius: CornerRadius, tint: Color) {
         if !self.dev.copy_src
             || self
@@ -1715,7 +1899,14 @@ impl GpuBackend {
                     color,
                     face,
                     tracking,
-                } => self.tess_text_tracked(text, *pos, *size, *color, *face, *tracking),
+                } => self.tess_text_tracked(
+                    arena_text.unwrap_or(text),
+                    *pos,
+                    *size,
+                    *color,
+                    *face,
+                    *tracking,
+                ),
                 DrawCommand::Backdrop { rect, radius, tint } => {
                     self.tess_backdrop(*rect, *radius, *tint)
                 }
@@ -1741,6 +1932,32 @@ impl GpuBackend {
                         self.tess_rect(*rect, *tint, CornerRadius::ZERO, Stroke::NONE);
                     }
                 }
+                DrawCommand::AffineImage {
+                    quad,
+                    texture_id,
+                    uv_rect,
+                    tint,
+                } => {
+                    if let Some(image) = self.images.get_mut(texture_id) {
+                        self.use_clock = self.use_clock.saturating_add(1);
+                        image.last_used = self.use_clock;
+                        self.start_image_batch(*texture_id);
+                        self.tess_affine_image(*quad, *uv_rect, *tint);
+                        self.start_batch();
+                    }
+                }
+                #[cfg(feature = "vector-mesh")]
+                DrawCommand::VectorMesh {
+                    mesh,
+                    transform,
+                    color,
+                } => self.tess_vector_mesh(mesh, *transform, *color, None),
+                #[cfg(feature = "vector-mesh")]
+                DrawCommand::GradientMesh {
+                    mesh,
+                    transform,
+                    gradient,
+                } => self.tess_vector_mesh(mesh, *transform, Color::WHITE, Some(gradient)),
                 DrawCommand::ClipPush { rect } => {
                     let r = match self.clip_stack.last() {
                         Some(parent) => parent.and_then(|p| p.intersect(*rect)),
@@ -1839,13 +2056,17 @@ impl GpuBackend {
             .filter(|(_, b)| b.texture_id == Some(BACKDROP_TEXTURE))
             .map(|(i, _)| i);
         let mut from = 0;
+        #[cfg(feature = "vector-mesh")]
+        let msaa = self.msaa_target.as_ref().map(|(_, v)| v);
+        #[cfg(not(feature = "vector-mesh"))]
+        let msaa: Option<&wgpu::TextureView> = None;
         for cut in cuts.chain(std::iter::once(self.batches.len())) {
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("kolpona-ui-pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view,
-                        resolve_target: None,
+                        view: msaa.unwrap_or(view),
+                        resolve_target: msaa.map(|_| view),
                         ops: wgpu::Operations {
                             load,
                             store: wgpu::StoreOp::Store,
@@ -1871,7 +2092,18 @@ impl GpuBackend {
         if self.indices.is_empty() || range.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.dev.pipeline);
+        #[cfg(feature = "vector-mesh")]
+        let pipeline = if self.msaa_target.is_some() {
+            self.dev
+                .msaa_pipeline
+                .as_ref()
+                .unwrap_or(&self.dev.pipeline)
+        } else {
+            &self.dev.pipeline
+        };
+        #[cfg(not(feature = "vector-mesh"))]
+        let pipeline = &self.dev.pipeline;
+        pass.set_pipeline(pipeline);
         let vbytes = (self.vertices.len() * std::mem::size_of::<Vertex>()) as u64;
         let ibytes = (self.indices.len() * 4) as u64;
         pass.set_vertex_buffer(0, self.dev.vbuf.slice(..vbytes));
@@ -2041,6 +2273,8 @@ impl RenderBackend for GpuBackend {
         }
 
         self.prepare_backdrop();
+        #[cfg(feature = "vector-mesh")]
+        self.prepare_msaa();
         let mut encoder = self
             .dev
             .device
@@ -2098,6 +2332,10 @@ impl RenderBackend for GpuBackend {
             self.height,
             self.vsync,
         )?;
+        #[cfg(feature = "vector-mesh")]
+        {
+            self.msaa_target = None;
+        }
         self.dev = dev;
         self.target = Some(target);
         self.lost = lost;

@@ -108,7 +108,7 @@ pub fn render_chat_view(
     result
 }
 
-/// Renders the ChatGPT / Claude-style welcome empty state.
+/// Renders the chat welcome empty state.
 fn render_welcome_screen(
     buf: &mut CommandBuffer,
     bounds: Rect,
@@ -363,7 +363,7 @@ fn render_rich_content(
     for line in content.lines() {
         let trimmed = line.trim();
 
-        if trimmed.starts_with("```") {
+        if let Some(language) = trimmed.strip_prefix("```") {
             if in_code_block {
                 // End code block: render code card
                 let code_h = render_code_card(
@@ -382,7 +382,7 @@ fn render_rich_content(
                 // Start code block
                 in_code_block = true;
                 has_code_block = true;
-                code_lang = trimmed[3..].trim().to_uppercase();
+                code_lang = language.trim().to_uppercase();
                 if code_lang.is_empty() {
                     code_lang = "CODE".into();
                 }
@@ -570,11 +570,9 @@ fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     for word in text.split_whitespace() {
-        if current.chars().count() + word.chars().count() + 1 > max_chars {
-            if !current.is_empty() {
-                lines.push(current.clone());
-                current.clear();
-            }
+        if current.chars().count() + word.chars().count() + 1 > max_chars && !current.is_empty() {
+            lines.push(current.clone());
+            current.clear();
         }
         if !current.is_empty() {
             current.push(' ');

@@ -180,13 +180,12 @@ impl ApplicationHandler for LabWindowApp {
                                 window.request_redraw();
                             }
                         }
-                        WinitKey::Named(NamedKey::Escape) => {
-                            if self.app.current_tab == LabTab::NodeEditor {
+                        WinitKey::Named(NamedKey::Escape)
+                            if self.app.current_tab == LabTab::NodeEditor => {
                                 self.app.node_editor.pending_wire = None;
                                 self.app.node_editor.selected_node = None;
                                 window.request_redraw();
                             }
-                        }
                         _ => {}
                     }
                 }

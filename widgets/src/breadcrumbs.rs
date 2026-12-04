@@ -169,7 +169,7 @@ mod tests {
 
         let (resp, clicked) = Breadcrumbs::new(&items).separator(">").show(&mut ui);
         assert_eq!(clicked, None);
-        assert_eq!(resp.hovered, false);
+        assert!(!resp.hovered);
         assert!(!cmd_buf.is_empty());
     }
 }

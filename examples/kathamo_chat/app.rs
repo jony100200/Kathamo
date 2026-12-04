@@ -42,7 +42,7 @@ impl KathamoChatApp {
         Self {
             conversations,
             active_conv_id,
-            selected_model: ChatModel::ClaudeFast,
+            selected_model: ChatModel::CloudFast,
             streaming: StreamingState::default(),
             ui: UiState {
                 active_artifact: initial_artifact,
@@ -661,13 +661,12 @@ impl KathamoApp for KathamoChatApp {
         }
 
         // Enter: Send Message
-        if matches!(key, Key::Enter) {
-            if self.ui.composer_focused && !self.ui.composer_text.trim().is_empty() {
+        if matches!(key, Key::Enter)
+            && self.ui.composer_focused && !self.ui.composer_text.trim().is_empty() {
                 let text = self.ui.composer_text.clone();
                 self.send_message(&text);
                 return true;
             }
-        }
 
         // Backspace: Delete character
         if matches!(key, Key::Backspace) {

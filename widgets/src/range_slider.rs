@@ -263,7 +263,7 @@ mod tests {
             .show_values(true)
             .show(&mut ui, &mut min_val, &mut max_val);
 
-        assert_eq!(resp.changed, false);
+        assert!(!resp.changed);
         assert!(min_val < max_val);
         assert!(!cmd_buf.is_empty());
     }

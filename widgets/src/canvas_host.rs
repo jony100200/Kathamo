@@ -302,15 +302,17 @@ impl CanvasHost {
         {
             let world_pos = self.screen_to_world(pos, viewport.min);
             let zoom = self.transform(viewport.min).zoom;
-            if let CanvasHostKind::Creative2D { active_stroke, .. } = &mut self.kind {
-                if let Some(stroke) = active_stroke {
-                    if stroke
-                        .points
-                        .last()
-                        .map_or(true, |&last| (last - world_pos).length() * zoom >= 2.0)
-                    {
-                        stroke.points.push(world_pos);
-                    }
+            if let CanvasHostKind::Creative2D {
+                active_stroke: Some(stroke),
+                ..
+            } = &mut self.kind
+            {
+                if stroke
+                    .points
+                    .last()
+                    .is_none_or(|&last| (last - world_pos).length() * zoom >= 2.0)
+                {
+                    stroke.points.push(world_pos);
                 }
             }
         }

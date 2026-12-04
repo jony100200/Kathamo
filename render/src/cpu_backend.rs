@@ -147,6 +147,144 @@ impl CpuBackend {
         }
     }
 
+    fn draw_affine_image(&mut self, id: u64, quad: crate::AffineImage, uv: Rect, tint: Color) {
+        if tint.a == 0 {
+            return;
+        }
+        let Some(image) = self.images.get(&id) else {
+            return;
+        };
+        let (w, h, rgba) = (image.width, image.height, image.rgba.clone());
+        let Some(inverse) = quad.inverse() else {
+            return;
+        };
+        let [a, b, c, d, e, f] = inverse.as_coeffs();
+        let s = self.scale as f64;
+        let bounds = quad.bounds();
+        let clip = self.clip();
+        let left = ((bounds.min.x * self.scale).floor() as i32)
+            .max(clip[0])
+            .max(0);
+        let top = ((bounds.min.y * self.scale).floor() as i32)
+            .max(clip[1])
+            .max(0);
+        let right = ((bounds.max.x * self.scale).ceil() as i32)
+            .min(clip[2])
+            .min(self.width as i32);
+        let bottom = ((bounds.max.y * self.scale).ceil() as i32)
+            .min(clip[3])
+            .min(self.height as i32);
+        let dx = a / s;
+        let dy = b / s;
+        for y in top..bottom {
+            let py = (y as f64 + 0.5) / s;
+            let px = (left as f64 + 0.5) / s;
+            let mut u = a * px + c * py + e;
+            let mut v = b * px + d * py + f;
+            for x in left..right {
+                if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) {
+                    // Same normalized UV convention and bilinear filter as GPU image sampling.
+                    let tx = (uv.min.x as f64 + u * uv.width() as f64) * w as f64 - 0.5;
+                    let ty = (uv.min.y as f64 + v * uv.height() as f64) * h as f64 - 0.5;
+                    let tx = tx.clamp(0.0, (w - 1) as f64);
+                    let ty = ty.clamp(0.0, (h - 1) as f64);
+                    let x0 = tx.floor() as usize;
+                    let y0 = ty.floor() as usize;
+                    let x1 = (x0 + 1).min(w as usize - 1);
+                    let y1 = (y0 + 1).min(h as usize - 1);
+                    let fx = (tx - x0 as f64) as f32;
+                    let fy = (ty - y0 as f64) as f32;
+                    let sample = |channel: usize| {
+                        let p =
+                            |x: usize, y: usize| rgba[(y * w as usize + x) * 4 + channel] as f32;
+                        let lo = p(x0, y0) * (1.0 - fx) + p(x1, y0) * fx;
+                        let hi = p(x0, y1) * (1.0 - fx) + p(x1, y1) * fx;
+                        lo * (1.0 - fy) + hi * fy
+                    };
+                    let mul =
+                        |channel: usize, c: u8| (sample(channel) * c as f32 / 255.0).round() as u8;
+                    self.blend(
+                        x,
+                        y,
+                        Color::rgba(
+                            mul(0, tint.r),
+                            mul(1, tint.g),
+                            mul(2, tint.b),
+                            mul(3, tint.a),
+                        ),
+                        1.0,
+                        clip,
+                    );
+                }
+                u += dx;
+                v += dy;
+            }
+        }
+    }
+
+    #[cfg(feature = "vector-mesh")]
+    fn draw_vector_mesh(
+        &mut self,
+        mesh: &crate::VectorMesh,
+        transform: crate::VectorTransform,
+        color: Color,
+        gradient: Option<&crate::MeshGradient>,
+    ) {
+        if (gradient.is_none() && color.a == 0) || mesh.transform_bounds(transform).is_none() {
+            return;
+        }
+        let inv = transform.inverse();
+        let clip = self.clip();
+        let scale = self.scale;
+        let project = |p: Vec2| crate::VectorMesh::map(transform, p) * scale;
+        let edge = |a: Vec2, b: Vec2, x: f64, y: f64| {
+            (b.x as f64 - a.x as f64) * (y - a.y as f64)
+                - (b.y as f64 - a.y as f64) * (x - a.x as f64)
+        };
+        let top_left = |a: Vec2, b: Vec2| b.y < a.y || (b.y == a.y && b.x > a.x);
+        let inside = |e: f64, tl: bool| e > 0.0 || (e == 0.0 && tl);
+        for ids in mesh.indices().as_chunks::<3>().0 {
+            let a = project(mesh.points()[ids[0] as usize]);
+            let mut b = project(mesh.points()[ids[1] as usize]);
+            let mut c = project(mesh.points()[ids[2] as usize]);
+            let area = edge(a, b, c.x as f64, c.y as f64);
+            if area == 0.0 {
+                continue;
+            }
+            if area < 0.0 {
+                std::mem::swap(&mut b, &mut c);
+            }
+            let left = (a.x.min(b.x).min(c.x).floor() as i32).max(clip[0]).max(0);
+            let top = (a.y.min(b.y).min(c.y).floor() as i32).max(clip[1]).max(0);
+            let right = (a.x.max(b.x).max(c.x).ceil() as i32)
+                .min(clip[2])
+                .min(self.width as i32);
+            let bottom = (a.y.max(b.y).max(c.y).ceil() as i32)
+                .min(clip[3])
+                .min(self.height as i32);
+            let ab = top_left(a, b);
+            let bc = top_left(b, c);
+            let ca = top_left(c, a);
+            for y in top..bottom {
+                for x in left..right {
+                    let px = x as f64 + 0.5;
+                    let py = y as f64 + 0.5;
+                    if inside(edge(a, b, px, py), ab)
+                        && inside(edge(b, c, px, py), bc)
+                        && inside(edge(c, a, px, py), ca)
+                    {
+                        let color = gradient.map_or(color, |g| {
+                            let p =
+                                inv * crate::VectorPoint::new(px / scale as f64, py / scale as f64);
+                            g.sample(Vec2::new(p.x as f32, p.y as f32))
+                        });
+                        self.blend(x, y, color, 1.0, clip);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn pixels(&self) -> &[u32] {
         &self.pixels
     }
@@ -642,7 +780,14 @@ impl RenderBackend for CpuBackend {
                     color,
                     face,
                     tracking,
-                } => self.draw_text_tracked(text, *pos, *size, *color, *face, *tracking),
+                } => self.draw_text_tracked(
+                    arena_text.unwrap_or(text),
+                    *pos,
+                    *size,
+                    *color,
+                    *face,
+                    *tracking,
+                ),
                 DrawCommand::Icon {
                     id,
                     svg,
@@ -655,6 +800,24 @@ impl RenderBackend for CpuBackend {
                     uv_rect,
                     tint,
                 } => self.draw_image(*texture_id, *rect, *uv_rect, *tint),
+                DrawCommand::AffineImage {
+                    quad,
+                    texture_id,
+                    uv_rect,
+                    tint,
+                } => self.draw_affine_image(*texture_id, *quad, *uv_rect, *tint),
+                #[cfg(feature = "vector-mesh")]
+                DrawCommand::VectorMesh {
+                    mesh,
+                    transform,
+                    color,
+                } => self.draw_vector_mesh(mesh, *transform, *color, None),
+                #[cfg(feature = "vector-mesh")]
+                DrawCommand::GradientMesh {
+                    mesh,
+                    transform,
+                    gradient,
+                } => self.draw_vector_mesh(mesh, *transform, Color::WHITE, Some(gradient)),
                 DrawCommand::ClipPush { rect } => {
                     let s = self.scale;
                     let parent = self.clip();
@@ -716,6 +879,14 @@ mod tests {
             });
             buffer.push_text("Clipped", Vec2::new(90.0, 48.0), 16.0, Color::WHITE, true);
             buffer.push(DrawCommand::ClipPop);
+            buffer.push_styled_text(
+                "Styled বাংলা",
+                Vec2::new(10., 80.),
+                20.,
+                Color::WHITE,
+                Face::Bold,
+                0.6,
+            );
         }
         let mut cpu = CpuBackend::new();
         cpu.begin_frame(320, 120, Color::BLACK);

@@ -250,6 +250,14 @@ fn arena_text_gpu_pixel_parity() {
         });
         buffer.push_text("Clipped", Vec2::new(90.0, 48.0), 16.0, Color::WHITE, true);
         buffer.push(DrawCommand::ClipPop);
+        buffer.push_styled_text(
+            "Styled বাংলা",
+            Vec2::new(10., 80.),
+            20.,
+            Color::WHITE,
+            Face::Bold,
+            0.6,
+        );
     }
     gpu.begin_frame(320, 200, Color::BLACK);
     gpu.submit(&expected);
@@ -259,4 +267,161 @@ fn arena_text_gpu_pixel_parity() {
     gpu.submit(&arena);
     gpu.end_frame().unwrap();
     assert_eq!(pixels, gpu.read_pixels().unwrap());
+}
+
+#[cfg(feature = "vector-mesh")]
+#[test]
+fn gpu_vector_mesh_and_affine_texture_contract() {
+    let Some(mut gpu) = headless() else {
+        return;
+    };
+    let path = crate::VectorPath::from_svg_path(
+        "M0 0 H30 V30 H0 Z M10 10 H20 V20 H10 Z",
+        crate::FillRule::EvenOdd,
+    )
+    .unwrap();
+    let mesh = crate::VectorMesh::prepare(&path, 0.1).unwrap();
+    let t = crate::VectorTransform::translate((60., 10.))
+        * crate::VectorTransform::rotate(std::f64::consts::FRAC_PI_2);
+    let image = [0u8, 255, 0, 255];
+    gpu.upload_rgba8_image(91, 1, 1, &image).unwrap();
+    let mut cmd = CommandBuffer::new();
+    cmd.push(DrawCommand::VectorMesh {
+        mesh,
+        transform: t,
+        color: Color::rgb(255, 0, 0),
+    });
+    let pose = crate::VectorTransform::translate((140., 20.))
+        * crate::VectorTransform::rotate(std::f64::consts::FRAC_PI_2);
+    cmd.push(DrawCommand::AffineImage {
+        quad: crate::AffineImage::new(Rect::from_min_size(Vec2::ZERO, Vec2::new(30., 20.)), pose)
+            .unwrap(),
+        texture_id: 91,
+        uv_rect: Rect::from_min_size(Vec2::ZERO, Vec2::splat(1.)),
+        tint: Color::WHITE,
+    });
+    gpu.begin_frame(320, 200, Color::BLACK);
+    gpu.submit(&cmd);
+    gpu.end_frame().unwrap();
+    let pixels = gpu.read_pixels().unwrap();
+    assert_eq!(pixels[15 * 320 + 55] & 0x00ffffff, 0x00ff0000);
+    assert_eq!(pixels[25 * 320 + 45] & 0x00ffffff, 0);
+    assert_eq!(pixels[35 * 320 + 130] & 0x00ffffff, 0x0000ff00);
+    assert_eq!(pixels[10 * 320 + 130] & 0x00ffffff, 0);
+}
+
+#[cfg(feature = "vector-mesh")]
+#[test]
+fn gpu_mesh_gradient_msaa_and_budget_contract() {
+    use crate::{
+        FillRule, GradientSpread, MeshGradient, VectorMesh, VectorPaint, VectorPath, VectorStop,
+        VectorTransform,
+    };
+    let Some(mut gpu) = headless() else {
+        return;
+    };
+    gpu.set_resource_budget(GpuResourceBudget::ai_shared())
+        .unwrap();
+    let rect = VectorPath::from_svg_path("M0 0 H100 V60 H0 Z", FillRule::NonZero).unwrap();
+    let mesh = VectorMesh::prepare(&rect, 0.1).unwrap();
+    let triangle =
+        VectorPath::from_svg_path("M0.25 0.25 L80.25 30.25 L0.25 60.25 Z", FillRule::NonZero)
+            .unwrap();
+    let tri = VectorMesh::prepare(&triangle, 0.1).unwrap();
+    let stops: Arc<[VectorStop]> = Arc::from([
+        VectorStop {
+            offset: 0.,
+            color: Color::rgb(255, 0, 0),
+        },
+        VectorStop {
+            offset: 0.5,
+            color: Color::rgb(0, 255, 0),
+        },
+        VectorStop {
+            offset: 1.,
+            color: Color::rgb(0, 0, 255),
+        },
+    ]);
+    let linear = MeshGradient::new(&VectorPaint::Linear {
+        start: Vec2::ZERO,
+        end: Vec2::new(100., 0.),
+        stops: stops.clone(),
+        spread: GradientSpread::Pad,
+    })
+    .unwrap();
+    let radial = MeshGradient::new(&VectorPaint::Radial {
+        center: Vec2::new(50., 30.),
+        radius: 30.,
+        stops,
+        spread: GradientSpread::Pad,
+    })
+    .unwrap();
+    let mut cmd = CommandBuffer::new();
+    cmd.push(DrawCommand::GradientMesh {
+        mesh: mesh.clone(),
+        transform: VectorTransform::translate((10., 10.)),
+        gradient: linear,
+    });
+    cmd.push(DrawCommand::GradientMesh {
+        mesh,
+        transform: VectorTransform::translate((120., 10.)),
+        gradient: radial,
+    });
+    cmd.push(DrawCommand::VectorMesh {
+        mesh: tri,
+        transform: VectorTransform::translate((10., 90.)),
+        color: Color::WHITE,
+    });
+    let render = |gpu: &mut GpuBackend| {
+        gpu.begin_frame(320, 200, Color::BLACK);
+        gpu.submit(&cmd);
+        gpu.end_frame().unwrap()
+    };
+    render(&mut gpu);
+    let plain = gpu.read_pixels().unwrap();
+    assert!((plain[40 * 320 + 15] >> 16) & 255 > 220);
+    assert!((plain[40 * 320 + 60] >> 8) & 255 > 240);
+    assert!(plain[40 * 320 + 105] & 255 > 220);
+    assert!((plain[40 * 320 + 170] >> 16) & 255 > 220);
+    assert!(plain[40 * 320 + 205] & 255 > 240);
+    let partial = |p: &[u32]| {
+        p[90 * 320..160 * 320]
+            .iter()
+            .filter(|&&c| c & 0xffffff != 0 && c & 0xffffff != 0xffffff)
+            .count()
+    };
+    assert_eq!(partial(&plain), 0);
+    gpu.set_mesh_msaa_budget(320 * 200 * 16).unwrap();
+    render(&mut gpu);
+    let aa = gpu.read_pixels().unwrap();
+    assert!(
+        partial(&aa) > 20,
+        "MSAA must generate real fractional edge coverage"
+    );
+    assert_eq!(gpu.mesh_msaa_bytes(), 320 * 200 * 16);
+    let stats = gpu.resource_stats();
+    assert_eq!(stats.owned_image_bytes, 0);
+    assert_eq!(stats.offscreen_bytes, 320 * 200 * 20);
+    // Budget fallback and release, not an unbounded surface allocation.
+    gpu.begin_frame(321, 200, Color::BLACK);
+    gpu.submit(&cmd);
+    gpu.end_frame().unwrap();
+    assert_eq!(gpu.mesh_msaa_bytes(), 0);
+    gpu.set_mesh_msaa_budget(0).unwrap();
+    render(&mut gpu);
+    assert_eq!(gpu.read_pixels().unwrap(), plain);
+    let mut timings = [0u64; 30];
+    for t in &mut timings {
+        *t = render(&mut gpu).frame_time_us;
+    }
+    timings.sort_unstable();
+    let plain_p50 = timings[15];
+    let plain_p95 = timings[28];
+    gpu.set_mesh_msaa_budget(320 * 200 * 16).unwrap();
+    render(&mut gpu);
+    for t in &mut timings {
+        *t = render(&mut gpu).frame_time_us;
+    }
+    timings.sort_unstable();
+    eprintln!("320x200 3 meshes, 30 frames each, headless synchronized: single p50={}us p95={}us; 4x p50={}us p95={}us; extra attachment={} bytes, renderer-owned estimate={} bytes",plain_p50,plain_p95,timings[15],timings[28],gpu.mesh_msaa_bytes(),gpu.resource_stats().estimated_owned_bytes());
 }

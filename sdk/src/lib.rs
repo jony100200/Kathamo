@@ -59,5 +59,9 @@ pub use ui_text as text;
 pub use ui_themes as themes;
 pub use ui_widgets as widgets;
 
+/// Optional procedural presentation components; enable the `aivn` feature.
+#[cfg(feature = "aivn")]
+pub use ui_widgets::aivn;
+
 // Top-level re-exports from prelude
 pub use prelude::*;

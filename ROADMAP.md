@@ -1,48 +1,49 @@
 # What's next for Kathamo
 
-Build your next native application faster, with more creative tools and less interface overhead.
+Build beautiful native applications. Create more. Compute less.
 
-## Available today — preview
+## Available now
 
-Create native desktop interfaces with reusable controls, docking, node graphs, timelines, asset browsers and inspectors. Design layouts visually, export Rust, and connect your own application's data and behavior.
+### The Visual Motion Update — v0.1.0-preview.2
 
-[Try the examples](examples/README.md) · [Build an app](docs/GETTING_STARTED.md)
+- Bring native interfaces to life with vector illustrations, smooth motion and animated typography.
+- Build scientific dashboards with charts, tables and adaptable workspaces.
+- Add interactive vector and keyframe controls to your own application.
+- Enable optional presentation effects and GPU mesh rendering when you need them.
+- Keep interface resource usage under control with shared geometry, reusable text storage and rendering budgets.
 
-## The Performance Update — available now
+### The Performance Update — v0.1.0-preview.1
 
-Make bigger projects easier to work with in v0.1.0-preview.1.
+- Browse larger collections and more complex workspaces.
+- Keep more hardware resources available for creative and AI workloads.
+- Undo and redo canvas strokes.
 
-- Browse large asset collections and scene trees with less unnecessary drawing.
-- Edit complex layouts and node graphs with less repeated work.
-- Give your application's renderer or AI models more room through optional UI resource budgets.
-- Undo and redo strokes in the built-in canvas editor.
-
-[See what's new](CHANGELOG.md).
+[What's new](CHANGELOG.md) · [Build your first app](docs/GETTING_STARTED.md) · [Try the examples](examples/)
 
 ## Upcoming updates
 
 ### The Creator Update
 
-Build richer painting, animation and procedural editing experiences using improved canvas, timeline and node-graph interactions.
+Build richer creative applications with more flexible canvas, vector editing, timeline and node-graph controls.
 
 ### The Designer Update
 
-Turn ideas into native interfaces faster with improved visual design, reusable components, previews and Rust export.
+Turn your interface ideas into native applications with improved visual design, reusable components, animation previews and Rust export.
 
 ### The Workstation Update
 
-Arrange your tools the way you work, with improved docking, workspace restoration and multi-display experiences.
+Create comfortable, adaptable workspaces with improved docking, keyboard navigation, responsive layouts, typography and display options.
 
 ### The Agent Update
 
-Let coding agents help assemble, inspect and refine your application's interface with clearer controls and reusable UI workflows.
+Let coding agents help assemble and refine interfaces. Applications remain directly usable without an agent.
 
 ### The Connected Update
 
-Bring native interfaces to more supported hardware and platforms, including practical desktop-to-tablet controls.
+Bring native interfaces to more supported hardware and platforms, including desktop-to-tablet workflows.
 
-These are planned product directions, not a fixed release order or promised dates. Availability depends on implementation and platform qualification.
+These are planned directions, not released features or guaranteed release dates. The current preview and its available features are listed in [What's new](CHANGELOG.md).
 
-## What would you like to build?
+## Help shape the next update
 
-Tell us which capability would make your next application easier in [GitHub Issues](https://github.com/jony100200/Kathamo/issues). Share your use case or a screenshot of the interface you want to create.
+Share what you are building or suggest a feature in [GitHub Issues](https://github.com/jony100200/Kathamo/issues).

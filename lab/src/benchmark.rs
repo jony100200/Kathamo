@@ -39,7 +39,8 @@ impl UiLabApp {
             } else if self.current_tab == LabTab::InfiniteCanvas {
                 self.canvas.pan_by(Vec2::new(1.5, 0.5));
             }
-            let _ = self.render_frame(viewport);
+            self.render_frame(viewport)
+                .unwrap_or_else(|e| panic!("Benchmark frame {i} failed: {e}"));
         }
 
         self.benchmark.compute_metrics()
@@ -64,18 +65,10 @@ pub fn run_headless_benchmark(mut app: UiLabApp, num_frames: usize) {
         stats.primitives_count, app.active_backend
     );
 
-    let appdata = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
-    let screenshot_path = format!(
-        "{}/.gemini/antigravity-ide/brain/dae2600e-869f-431f-ad94-20f29860011c/ui_lab_frame.ppm",
-        appdata
-    );
-    let _ = ScreenshotCapture::save_ppm(
-        &screenshot_path,
-        app.cpu.pixels(),
-        app.cpu.width(),
-        app.cpu.height(),
-    );
-    println!("   Visual QA Frame Saved: {}", screenshot_path);
+    let output = std::env::var_os("KATHAMO_QA_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("_local/visual-qa"));
+    save_frame(&app, &output, "ui_lab_frame.ppm");
 
     // Render Ojon Workstation tab into CPU rasterizer for visual QA
     app.current_tab = LabTab::OjonWorkstation;
@@ -87,20 +80,7 @@ pub fn run_headless_benchmark(mut app: UiLabApp, num_frames: usize) {
         ojon_stats.primitives_count, app.active_backend
     );
 
-    let ojon_screenshot_path = format!(
-        "{}/.gemini/antigravity-ide/brain/dae2600e-869f-431f-ad94-20f29860011c/ojon_workstation_frame.ppm",
-        appdata
-    );
-    let _ = ScreenshotCapture::save_ppm(
-        &ojon_screenshot_path,
-        app.cpu.pixels(),
-        app.cpu.width(),
-        app.cpu.height(),
-    );
-    println!(
-        "   Ojon Workstation Visual QA Frame Saved: {}",
-        ojon_screenshot_path
-    );
+    save_frame(&app, &output, "ojon_workstation_frame.ppm");
 
     // Run benchmark suite on Hardware GPU if available, or CPU safe mode
     if app.gpu.is_some() {
@@ -148,5 +128,27 @@ pub fn run_headless_benchmark(mut app: UiLabApp, num_frames: usize) {
         assert_eq!(app.active_backend, BackendKind::SoftwareCpuSafeMode);
         println!("   GPU Recovery Verdict: ✅ PASS (Seamless fallback)");
         println!("------------------------------------------------------------");
+    }
+}
+
+fn save_frame(app: &UiLabApp, output: &std::path::Path, filename: &str) {
+    let path = output.join(filename);
+    let result = std::fs::create_dir_all(output)
+        .map_err(|e| e.to_string())
+        .and_then(|_| {
+            let path_str = path
+                .to_str()
+                .ok_or_else(|| "Output path is not UTF-8".to_string())?;
+            ScreenshotCapture::save_ppm(
+                path_str,
+                app.cpu.pixels(),
+                app.cpu.width(),
+                app.cpu.height(),
+            )
+            .map_err(|e| e.to_string())
+        });
+    match result {
+        Ok(_) => println!("Visual QA frame saved: {}", path.display()),
+        Err(e) => eprintln!("Visual QA frame could not be saved: {e}"),
     }
 }

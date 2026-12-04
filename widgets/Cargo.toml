@@ -11,3 +11,8 @@ ui-platform = { path = "../platform" }
 ui-render = { path = "../render" }
 ui-themes = { path = "../themes" }
 ui-text = { path = "../text" }
+unicode-segmentation = "1.13.3"
+
+[features]
+default = []
+aivn = []

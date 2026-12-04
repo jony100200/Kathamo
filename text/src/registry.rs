@@ -190,10 +190,10 @@ impl FontRegistry {
                             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                                 let clean_name = Self::sanitize_font_name(stem);
                                 let key = clean_name.to_lowercase();
-                                if !discovered.contains_key(&key) {
+                                discovered.entry(key).or_insert_with(|| {
                                     names.push(clean_name.clone());
-                                    discovered.insert(key, path);
-                                }
+                                    path
+                                });
                             }
                         }
                     }
@@ -244,7 +244,7 @@ impl FontRegistry {
             "trebucbd" => "Trebuchet MS Bold".to_string(),
             "verdana" => "Verdana".to_string(),
             "verdanab" => "Verdana Bold".to_string(),
-            _ => raw.replace('-', " ").replace('_', " "),
+            _ => raw.replace(['-', '_'], " "),
         }
     }
 

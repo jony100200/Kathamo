@@ -107,6 +107,11 @@ pub fn clock() -> f32 {
     STORE.with_borrow(|s| s.clock as f32)
 }
 
+/// Double precision animation clock for long-lived seekable transitions.
+pub fn clock_seconds() -> f64 {
+    STORE.with_borrow(|s| s.clock)
+}
+
 /// True when looping (time-driven) animation should play: a live runner and no
 /// reduced-motion preference.
 pub fn ambient_running() -> bool {

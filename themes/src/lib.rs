@@ -211,6 +211,11 @@ impl Default for StudioTheme {
 }
 
 impl StudioTheme {
+    /// Compose an application palette without adding another global theme variant.
+    pub const fn custom(mode: ThemeMode, palette: ThemePalette) -> Self {
+        Self { mode, palette }
+    }
+
     pub fn new(mode: ThemeMode) -> Self {
         let palette = match mode {
             ThemeMode::Dark => ThemePalette::dark(),
@@ -224,7 +229,16 @@ impl StudioTheme {
     }
 
     pub fn extended(&self) -> ExtendedTokens {
-        ExtendedTokens::for_mode(self.mode)
+        let mut tokens = ExtendedTokens::for_mode(self.mode);
+        tokens.focus = self.palette.states().focus;
+        tokens.selection = self.palette.accent.with_alpha(46);
+        let l = self.palette.accent.luminance();
+        tokens.on_accent = if (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) {
+            Color::rgb(0, 0, 0)
+        } else {
+            Color::rgb(255, 255, 255)
+        };
+        tokens
     }
 }
 

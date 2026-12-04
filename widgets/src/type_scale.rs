@@ -6,7 +6,9 @@
 //! so values do not jitter while they change.
 
 use ui_core::{Color, Vec2};
-use ui_render::{measure_face, CommandBuffer, DrawCommand, Face};
+#[cfg(test)]
+use ui_render::DrawCommand;
+use ui_render::{measure_face, CommandBuffer, Face};
 
 /// What a piece of text is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,14 +93,7 @@ impl TextStyle {
 
     /// Pushes `text` at `pos` (top-left of the line box).
     pub fn draw(&self, buf: &mut CommandBuffer, text: &str, pos: Vec2, color: Color) {
-        buf.push(DrawCommand::StyledText {
-            text: text.to_owned(),
-            pos,
-            size: self.size,
-            color,
-            face: self.face,
-            tracking: self.tracking,
-        });
+        buf.push_styled_text(text, pos, self.size, color, self.face, self.tracking);
     }
 }
 

@@ -11,7 +11,28 @@ pub use ui_core::{
 };
 
 // 2. State & Data Binding
+pub use ui_core::{
+    stagger_time, Ease, FrameRate, MotionKey, MotionPose, MotionPreset, MotionTrack, TrackError,
+};
 pub use ui_core::{ActionBus, ReversibleEdit, Signal, Store, TransactionHistory, UndoManager};
+pub use ui_core::{
+    MotionClip, MotionSequence, Playback, SequenceError, SequenceSample, TransformPose,
+    TransformSequence, Transition,
+};
+pub use ui_render::AffineImage;
+pub use ui_render::{pose_transform, MotionPath, PathPose};
+pub use ui_render::{
+    FillRule, GradientSpread, PathError, PathRasterSpec, VectorCap, VectorElement, VectorJoin,
+    VectorPaint, VectorPath, VectorPoint, VectorStop, VectorStroke, VectorTransform,
+};
+#[cfg(feature = "vector-mesh")]
+pub use ui_render::{MeshGradient, VectorMesh};
+pub use ui_render::{SvgError, VectorAsset, VectorFrame};
+pub use ui_widgets::{
+    animated_panel, highlight_sweep, kinetic_text, revealed_text, AnimatedDisclosure,
+    AnimatedProgress, DisclosureLayout, GraphemeReveal, HandleKind, PathHandle, PathPointEdit,
+    TextStyle, TypeRole, VectorPathEditor,
+};
 
 // 3. Platform & Input
 pub use ui_platform::{
@@ -73,9 +94,19 @@ pub use ui_core::{UiInspectorNode, UiInspectorSnapshot};
 
 // 12. Standard Widgets
 pub use ui_widgets::{
-    CanvasHost, CanvasHostKind, CanvasStroke, CanvasTool, ChatMessage, ChatRole, ChatTranscript,
-    GraphNode, HierarchyEvent, HierarchyItem, HierarchyTree, KathamoUi, KolponaUi, MarkdownView,
-    MetadataPropertyInspector, NodeConnection, NodeEditor, NodeGroup, NodePin,
-    PropertyChangedEvent, PropertyItem, PropertyValue, Response, StrokeHistory, Timeline,
-    TimelineKeyframeIndex, TimelineTrack, ViewportTransform,
+    benchmark_bars, nearest_sample, scientific_chart, sparkline, workstation_regions, BenchmarkBar,
+    FieldError, FormValidation, NamedSeries, SampleHit, TableInteraction, TableSort, UiDensity,
+    WorkstationRegions,
 };
+pub use ui_widgets::{
+    compile_author_keys, validate_author_keys, AuthorKey, KeyframeEdit, KeyframeEditor,
+};
+pub use ui_widgets::{
+    draw_line_plot, CanvasHost, CanvasHostKind, CanvasStroke, CanvasTool, ChatMessage, ChatRole,
+    ChatTranscript, GraphNode, HierarchyEvent, HierarchyItem, HierarchyTree, KathamoUi, KolponaUi,
+    MarkdownView, MetadataPropertyInspector, NodeConnection, NodeEditor, NodeGroup, NodePin,
+    PlotBounds, PlotSeries, PropertyChangedEvent, PropertyItem, PropertyValue, Response,
+    StrokeHistory, TableColumn, TableView, Timeline, TimelineKeyframeIndex, TimelineTrack,
+    ViewportTransform,
+};
+pub use ui_widgets::{TimelineGeometry, TimelineView};

@@ -140,7 +140,7 @@ pub enum ResponsiveRule {
 
 enum Instance {
     Custom(Box<dyn DesignWidget>),
-    Graph(NodeEditor),
+    Graph(Box<NodeEditor>),
     Hierarchy(HierarchyTree, f64),
     Assets(AssetBrowser),
     Console(ConsoleView),
@@ -158,7 +158,7 @@ impl Instance {
                 editor.nodes.clear();
                 editor.connections.clear();
                 editor.groups.clear();
-                Some(Self::Graph(editor))
+                Some(Self::Graph(Box::new(editor)))
             }
             DesignKind::Hierarchy => Some(Self::Hierarchy(HierarchyTree::new(), 0.0)),
             DesignKind::AssetBrowser => Some(Self::Assets(AssetBrowser::new())),
@@ -593,7 +593,7 @@ impl DesignRuntime {
                         && self
                             .sync_nodes
                             .get(id)
-                            .map_or(true, |(kind, _)| *kind == n.kind)
+                            .is_none_or(|(kind, _)| *kind == n.kind)
                 })
             };
             let clear_focus = self.focused.as_deref().is_some_and(|id| !valid(id));
@@ -1760,4 +1760,15 @@ mod tests {
         rt.set_text_by_id(&doc, &id, "done").unwrap();
         assert_eq!(rt.get(&id), Some(&UiValue::Text("done".into())));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn retained_instance_storage_stays_compact() {
+    // A node editor owns substantial state. Do not reserve that state inline
+    // for every other retained widget instance.
+    let instance_size = std::mem::size_of::<Instance>();
+    let graph_size = std::mem::size_of::<NodeEditor>();
+    eprintln!("retained instance: {instance_size} bytes, graph state: {graph_size} bytes");
+    assert!(instance_size < graph_size / 2);
 }

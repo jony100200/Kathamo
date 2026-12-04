@@ -19,6 +19,10 @@ taffy = { version = "0.15.1", default-features = false, features = ["std", "flex
 serde_json = { version = "1", optional = true }
 
 [features]
+default = []
+# Optional presentation effects; generic motion and SVG do not require this.
+aivn = ["ui-widgets/aivn"]
+vector-mesh = ["ui-render/vector-mesh"]
 # `kathamo::remote`: talk to a host app (Setu, Kolpona) over HTTP JSON-RPC / MCP,
 # for phone and tablet controllers. Plain HTTP only; use it over a private
 # network such as Tailscale, which encrypts the link.
@@ -47,6 +51,10 @@ path = "../examples/kolpona_shell.rs"
 [[example]]
 name = "studio_kit"
 path = "../examples/studio_kit.rs"
+
+[[example]]
+name = "scientific_workstation"
+path = "../examples/scientific_workstation.rs"
 
 [[example]]
 name = "interactive_ui"

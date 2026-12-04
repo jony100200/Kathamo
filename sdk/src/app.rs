@@ -168,6 +168,56 @@ impl AppContext {
         self.images.remove(&id);
     }
 
+    /// Register a retained vector asset raster. The caller owns the image ID and
+    /// must remove it when no longer needed. Identical cached pixels do not bump
+    /// the image version or trigger another texture upload.
+    pub fn set_vector_asset(
+        &mut self,
+        id: u64,
+        asset: &mut ui_render::VectorAsset,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        let frame = asset.raster(width, height).map_err(|e| e.to_string())?;
+        self.set_vector_frame(id, frame)
+    }
+
+    /// Register a prepared vector path using its explicit physical pixel transform.
+    pub fn set_vector_path(
+        &mut self,
+        id: u64,
+        path: &mut ui_render::VectorPath,
+        spec: ui_render::PathRasterSpec,
+    ) -> Result<(), String> {
+        let frame = path.raster(spec).map_err(|e| e.to_string())?;
+        self.set_vector_frame(id, frame)
+    }
+
+    fn set_vector_frame(&mut self, id: u64, frame: &ui_render::VectorFrame) -> Result<(), String> {
+        if self.images.get(&id).is_some_and(|image| {
+            image.width == frame.width
+                && image.height == frame.height
+                && Arc::ptr_eq(&image.rgba, &frame.rgba)
+        }) {
+            return Ok(());
+        }
+        self.set_image_rgba8(id, frame.width, frame.height, frame.rgba.clone())
+    }
+
+    /// Register a solid or gradient-painted retained path through the same image cache.
+    pub fn set_painted_vector_path(
+        &mut self,
+        id: u64,
+        path: &mut ui_render::VectorPath,
+        spec: ui_render::PathRasterSpec,
+        paint: &ui_render::VectorPaint,
+    ) -> Result<(), String> {
+        let frame = path
+            .raster_painted(spec, paint)
+            .map_err(|e| e.to_string())?;
+        self.set_vector_frame(id, frame)
+    }
+
     /// Queue a secondary OS window, rendered through KathamoApp::update_window.
     pub fn open_window(&mut self, id: &str, title: &str, width: u32, height: u32) {
         if id != "main" && !id.is_empty() {

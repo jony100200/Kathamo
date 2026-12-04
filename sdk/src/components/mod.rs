@@ -630,7 +630,7 @@ impl MenuBar {
             if let Some(sc) = &item.shortcut {
                 let sc_w = ui_render::measure_text(sc, 10.5, false);
                 cmd_buf.push_text(
-                    &sc,
+                    sc,
                     Vec2::new(r.max.x - 10.0 - sc_w, r.min.y + 6.0),
                     10.5,
                     palette.text_muted,
@@ -769,7 +769,7 @@ impl ContextMenu {
 
             if let Some(sc) = &item.shortcut {
                 cmd_buf.push_text(
-                    &sc,
+                    sc,
                     Vec2::new(r.max.x - 45.0, r.min.y + 5.0),
                     10.5,
                     palette.text_muted,

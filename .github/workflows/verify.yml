@@ -18,8 +18,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Compile workspace and examples
-        run: cargo check --workspace --all-targets
+        run: cargo check --locked --workspace --all-targets
       - name: Test workspace
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
+      - name: Test optional visual features
+        run: cargo test --locked -p kathamo -p ui-render -p ui-widgets --features kathamo/aivn,kathamo/vector-mesh
+      - name: Check scientific workstation headlessly
+        run: cargo run --locked -p kathamo --example scientific_workstation -- --headless
       - name: Check Kolpona shell headlessly
         run: cargo run -p kathamo --example kolpona_shell

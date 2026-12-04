@@ -1187,7 +1187,7 @@ impl KathamoApp for KathamoForgeApp {
         if self.sim_state == SimulationState::Playing {
             self.sim_time += 0.0166;
             self.sim_frame += 1;
-            if self.sim_frame % 60 == 0 {
+            if self.sim_frame.is_multiple_of(60) {
                 self.timeline.current_frame =
                     ((self.timeline.current_frame + 1) % self.timeline.total_frames).max(1);
             }

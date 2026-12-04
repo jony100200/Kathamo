@@ -17,11 +17,11 @@
 Kathamo is a native Rust UI framework for creative tools, AI applications and desktop software. Build professional interfaces with ready-made controls, workspaces and editors, without embedding a browser. You bring the application's functionality; Kathamo provides the interface.
 
 <p align="center">
-  <a href="examples/glass_viewport/"><img src="assets/kathamo-glass-demo.gif" alt="Recorded native demo with rotating 3D geometry and live glass controls" width="800" /></a>
+  <a href="https://github.com/jony100200/Kathamo/releases/download/v0.1.0-preview.2/kathamo-visual-motion.mp4"><img src="assets/kathamo-visual-motion.gif" alt="Kathamo's native vector animation, scientific dashboards, chat interfaces, node graphs, visual Designer and studio controls" width="800" /></a>
 </p>
 
-<p align="center"><i>Real 3D rendering with live glass panels on integrated graphics.</i><br/>
-<a href="assets/glass_viewport.jpg">Full-resolution screenshot</a> · <a href="examples/glass_viewport/">Demo source</a></p>
+<p align="center"><i>The Visual Motion Update — real SDK-rendered examples, presented with Cholpo.</i><br/>
+<a href="https://github.com/jony100200/Kathamo/releases/download/v0.1.0-preview.2/kathamo-visual-motion.mp4">Watch the 720p showcase</a> · <a href="examples/README.md">Explore the examples</a> · <a href="examples/glass_viewport/">3D viewport demo</a></p>
 
 ## What can you build?
 
@@ -49,14 +49,14 @@ Install [Rust](https://rustup.rs/) and [Git](https://git-scm.com/downloads). On 
 ```bash
 git clone https://github.com/jony100200/Kathamo
 cd Kathamo
-cargo run --release -p kathamo --example glass_viewport
+cargo run --release -p kathamo --example scientific_workstation
 ```
 
-Drag to orbit the scene, scroll to zoom, or change the lighting. The first build downloads and compiles dependencies.
+Explore the charts, data table and interface controls in the scientific workstation. The first build downloads and compiles dependencies.
 
 | Try next | Command |
 | --- | --- |
-| Scientific workstation | `cargo run --release -p kathamo --example scientific_workstation` |
+| 3D viewport | `cargo run --release -p kathamo --example glass_viewport` |
 | Visual interface designer | `cargo run --release -p kathamo --example visual_designer` |
 | Game editor workspace | `cargo run --release -p kathamo --example kathamo_forge` |
 | AI chat interface | `cargo run --release -p kathamo --example kathamo_chat` |
